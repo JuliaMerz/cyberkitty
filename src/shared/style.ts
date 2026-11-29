@@ -5,9 +5,9 @@
 // and the planner get the page without them. The starter ban list is kept: it
 // is real advice, and the author can edit it like any other line.
 
-const SAMPLES_HINT =
+export const SAMPLES_HINT =
   'Paste a few thousand words of your own prose here. A finished short story is a good start. Claude matches these more closely than anything you write about them.'
-const DESCRIPTION_HINT = 'How your prose works: rhythm, diction, point of view and tense, dialogue, imagery, and what you never do.'
+export const DESCRIPTION_HINT = 'How your prose works: rhythm, diction, point of view and tense, dialogue, imagery, and what you never do.'
 
 export const STYLE_TEMPLATE = `# Style
 
@@ -47,4 +47,9 @@ export function styleHasVoice(md: string | null): boolean {
     .replace(/^#\s[^\n]*/, '')
     .replace(/^#{1,6}\s*ban list\s*$[\s\S]*?(?=^#{1,6}\s|(?![\s\S]))/im, '')
     .trim()
+}
+
+/** Whether the page carries reference passages from Find a voice. */
+export function hasReferences(md: string | null): boolean {
+  return /^##\s+reference passages\s*$/im.test(md ?? '')
 }

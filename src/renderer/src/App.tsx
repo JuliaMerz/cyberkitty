@@ -6,6 +6,7 @@ import { Rail } from './components/Rail'
 import { ScenePage } from './components/ScenePage'
 import { SettingsPage } from './components/SettingsPage'
 import { DocPage } from './components/DocPage'
+import { VoicePage } from './components/VoicePage'
 import { ChapterPage } from './components/ChapterPage'
 import { NotePage } from './components/NotePage'
 import { FolderPage, PartPage } from './components/FolderPages'
@@ -317,6 +318,8 @@ export function App(): React.JSX.Element {
     page = <DiagramsPage />
   } else if (route?.kind === 'history') {
     page = <HistoryPage />
+  } else if (route?.kind === 'voice') {
+    page = <VoicePage />
   } else if (route?.kind === 'settings') {
     page = <SettingsPage settings={settings} onChange={setSettings} />
   } else {
@@ -334,7 +337,7 @@ export function App(): React.JSX.Element {
       : route?.kind === 'folder'
         ? { label: `the notes folder “${route.id.split('/').pop()}”`, page: 'folder', folderId: route.id }
         : route && route.kind !== 'scene' && route.kind !== 'page' && route.kind !== 'chapter' && route.kind !== 'note'
-          ? { label: route.kind === 'bible' ? 'Story bible' : route.kind[0].toUpperCase() + route.kind.slice(1), page: route.kind === 'diagrams' ? 'diagrams' : route.kind }
+          ? { label: route.kind === 'bible' ? 'Story bible' : route.kind === 'voice' ? 'Find a voice' : route.kind[0].toUpperCase() + route.kind.slice(1), page: route.kind === 'diagrams' ? 'diagrams' : route.kind }
           : null
 
   return (

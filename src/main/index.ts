@@ -23,6 +23,8 @@ import { settle } from './settling'
 import { scan } from './scan'
 import { mergeChange, proposeChange, runChange, saveChange, undoChange } from './changes'
 import { drawDiagram } from './diagrams'
+import { getVoice, nextRound, pickVoice, resetVoice, startVoice, useDefaultVoice, writeUpVoice } from './voice'
+import type { VoicePick } from '@shared/voice'
 import { EXPORT_NAMES, exportMarkdown, type ExportKind } from './export'
 import { DraftJob, draftsInFlight } from './drafts'
 import { moveManuscriptFolder, moveNoteFolder, rewriteIds } from './folders'
@@ -552,6 +554,14 @@ function registerIpc(): void {
   handle('changes:run', (id: string) => runChange(id))
   handle('changes:merge', (id: string, decisions: HunkDecision[]) => mergeChange(id, decisions))
   handle('changes:undo', (id: string) => undoChange(id))
+
+  handle('voice:get', async () => (state.book ? getVoice() : null))
+  handle('voice:start', (touchstones: string, wants: string) => tool(() => startVoice(touchstones, wants)))
+  handle('voice:next', () => tool(() => nextRound()))
+  handle('voice:pick', (roundId: string, pick: VoicePick, edited?: string, comment?: string) => pickVoice(roundId, pick, edited, comment))
+  handle('voice:write', () => tool(() => writeUpVoice()))
+  handle('voice:default', () => tool(() => useDefaultVoice()))
+  handle('voice:reset', () => resetVoice())
 
   handle('history:get', async () => (state.history ? state.history.log(100) : []))
   handle('history:restore', async (oid: string) => {

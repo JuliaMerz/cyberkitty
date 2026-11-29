@@ -14,7 +14,8 @@
 
 import type { AlternativesRequest, BibleEntry, ChangeSpec, DocRef, DraftRequest, NotePlace, Placement, RewriteRequest, Settings } from '@shared/types'
 import { requireBook, state } from './state'
-import { bibleStore, changeStore, diagramStore } from './stores'
+import { bibleStore, changeStore, diagramStore, voiceStore } from './stores'
+import { dimensionName, type VoicePick } from '@shared/voice'
 
 export interface ActionEntry {
   /** What the log says about this call, or null to say nothing this time. */
@@ -217,6 +218,32 @@ export const HANDLED: Record<string, ActionEntry> = {
     flush: true,
     log: async (id: string) => `The author undid the chapter change “${(await changeStore.read()).find((c) => c.id === id)?.title ?? id}”. The edits it made follow.`
   },
+
+  'voice:get': { quiet: READ },
+  'voice:start': {
+    log: (touchstones: string, wants: string) =>
+      `The author started Find a voice, to build the style page by picking between pairs of passages.${touchstones.trim() ? `\nProse they love: ${touchstones.trim()}` : ''}${wants.trim() ? `\nWhat they want or cannot stand: ${wants.trim()}` : ''}`
+  },
+  'voice:next': { quiet: 'a new pair is shown; the pick is what gets logged' },
+  'voice:pick': {
+    log: async (roundId: string, pick: VoicePick, edited?: string, comment?: string) => {
+      const s = await voiceStore.read()
+      const n = s ? s.rounds.findIndex((r) => r.id === roundId) : -1
+      const r = s?.rounds[n]
+      if (!r) return null
+      const chosen = pick === 'a' ? r.a : pick === 'b' ? r.b : null
+      const what = chosen
+        ? `picked “${chosen.label}” over “${(pick === 'a' ? r.b : r.a).label}”`
+        : pick === 'neither'
+          ? `liked neither “${r.a.label}” nor “${r.b.label}”`
+          : `found “${r.a.label}” and “${r.b.label}” equally fine`
+      const edit = chosen && edited?.trim() && edited.trim() !== chosen.text.trim() ? `, and edited it to:\n${edited.trim()}` : ''
+      return `In Find a voice, round ${n + 1} (${dimensionName(r.dimension).toLowerCase()}), the author ${what}${edit}${comment?.trim() ? `\nTheir comment: ${comment.trim()}` : ''}`
+    }
+  },
+  'voice:write': { flush: true, log: () => 'The author had Claude write the style page from their picks in Find a voice. The edits it made to style.md follow.' },
+  'voice:default': { flush: true, log: () => 'The author took the plain default voice for the style page. The edits it made to style.md follow.' },
+  'voice:reset': { log: () => 'The author started Find a voice over. The style page keeps whatever it already has.' },
 
   'history:get': { quiet: READ },
   'history:restore': {

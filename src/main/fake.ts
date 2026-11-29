@@ -58,6 +58,18 @@ export const fake = {
         return { title: 'Proposed change', spec: '## Goal\n\nA fake change spec.\n\n## Scene by scene\n\n- Every scene: as asked.\n\n## Must not change\n\n- Pinned lines.', scenes: [] }
       case 'diagram':
         return { title: 'Sketch', kind: 'other', svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100"><text x="10" y="50">diagram</text></svg>' }
+      case 'voice-round': {
+        const n = (user.match(/<round /g) ?? []).length + 1
+        return {
+          dimension: 'rhythm',
+          question: 'How should sentences run?',
+          moment: `Round ${n}: the ferry comes in late.`,
+          a: { label: 'long, rolling sentences', text: `The ferry came in late, round ${n}, with its lights low over the water and the gulls going ahead of it as if they had somewhere to be.` },
+          b: { label: 'short and clipped', text: `The ferry was late. Round ${n}. Gulls first, then the lights.` }
+        }
+      }
+      case 'voice-writeup':
+        return { description: 'Short sentences, mostly. Plain words.', references: [1], ban: ['gossamer'] }
       case 'outline-check':
         return { diverged: [] }
       case 'fold': {

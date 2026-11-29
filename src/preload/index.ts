@@ -78,6 +78,14 @@ const api: CkApi = {
   mergeChange: (id, d) => inv('changes:merge', id, d),
   undoChange: (id) => inv('changes:undo', id),
 
+  getVoice: () => inv('voice:get'),
+  startVoice: (touchstones, wants) => inv('voice:start', touchstones, wants),
+  nextVoiceRound: () => inv('voice:next'),
+  pickVoice: (roundId, pick, edited, comment) => inv('voice:pick', roundId, pick, edited, comment),
+  writeUpVoice: () => inv('voice:write'),
+  useDefaultVoice: () => inv('voice:default'),
+  resetVoice: () => inv('voice:reset'),
+
   getHistory: () => inv('history:get'),
   restore: (oid) => inv('history:restore', oid),
 

@@ -4,7 +4,7 @@
 // then the task with the current text it acts on (see withHistory).
 
 import { GUIDE_BLOCK } from './briefing'
-import { filledStyle, styleHasVoice } from './style'
+import { filledStyle, hasReferences, styleHasVoice } from './style'
 
 export const WRITER_INSTRUCTIONS = `You are the writer. Your job is to put the author's plans into prose that reads as if the author wrote it. The planner and the author decide what happens; you decide how it reads, in their voice. Sometimes a brief from the planner comes with the notes: it says what a passage must do, never how to word it. You can see the whole book and the conversation between the author and the planner below; use them to understand the story, keep continuity and catch what the author is going for. The task in each request says what this passage is.
 
@@ -55,7 +55,9 @@ export interface WriterBook {
 export function writerSystem(styleMd: string | null, snapshot?: string): SystemBlock[] {
   const page = filledStyle(styleMd)
   const style = styleHasVoice(styleMd)
-    ? page
+    ? hasReferences(page)
+      ? `(The passages under Reference passages were written by Claude in Find a voice and picked, sometimes edited, by the author, who had no prose of their own to give. They show the voice the author chose, but they are not the author's own writing. Where the author's own samples exist and differ from them, the samples are the author.)\n\n${page}`
+      : page
     : `(The author has not given samples or a description of their style yet. Write plain, unshowy prose and keep it close to the notes.)${page ? `\n\n${page}` : ''}`
   const blocks: SystemBlock[] = [
     GUIDE_BLOCK,
