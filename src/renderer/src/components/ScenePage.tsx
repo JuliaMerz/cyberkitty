@@ -185,7 +185,7 @@ export function ScenePage({ sceneId, title, chapter, view, onViewChange, reveal,
         <div className="header-right">
           {toReview > 0 && (
             <button className="chip chip-blue" onClick={() => stepTo(refs, counts.unreviewed ? 'unreviewed' : 'updated')}>
-              {toReview} {toReview === 1 ? 'paragraph' : 'paragraphs'} to review
+              {toReview} {toReview === 1 ? 'passage' : 'passages'} to review
             </button>
           )}
           {counts.conflict > 0 && (
@@ -274,7 +274,7 @@ export function ScenePage({ sceneId, title, chapter, view, onViewChange, reveal,
         </section>
       </div>
 
-      <KeyBar counts={counts} onStep={(k) => stepTo(refs, k)} />
+      <KeyBar counts={counts} onStep={(k) => stepTo(refs, k)} acceptRefs={refs} />
     </main>
   )
 }

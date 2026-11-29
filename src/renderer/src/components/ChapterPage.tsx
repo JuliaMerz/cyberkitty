@@ -210,7 +210,7 @@ export function ChapterPage({ chapter, tree, onTree }: { chapter: ChapterRef; tr
           )}
         </section>
       </div>
-      <KeyBar counts={counts} onStep={(k) => stepTo([ref], k)} />
+      <KeyBar counts={counts} onStep={(k) => stepTo([ref], k)} acceptRefs={[ref]} />
     </main>
   )
 }

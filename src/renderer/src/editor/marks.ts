@@ -1,14 +1,19 @@
 // Claude's marks inside an editor. Each mark is a faint shade behind the text.
 // Hovering it opens a few icon-sized buttons that float at the end of the
-// shade, so nothing on the page moves. Typing inside a mark is the author
-// taking the paragraph over, which counts as reviewing it.
+// shade, so nothing on the page moves. The window stays while the pointer is
+// on the shade or the window, and for a moment after it leaves, so it can be
+// reached from anywhere in a long paragraph. When the author edits inside
+// Claude's words, only the words they typed lose the shade: the rest stays
+// Claude's, unreviewed, until accepted. Accepting, by hover, selection or all
+// at once, is one undo step like any edit.
 //
 // A suggestion is not in the file yet: the words it would replace are struck
 // through, and the proposed words follow, dashed and paler. Accept puts them
 // in the file; Reject drops them.
 
-import { Annotation, Facet, StateEffect, StateField, type EditorState, type Transaction } from '@codemirror/state'
-import { Decoration, type DecorationSet, EditorView, hoverTooltip, type Tooltip, WidgetType } from '@codemirror/view'
+import { invertedEffects } from '@codemirror/commands'
+import { Annotation, EditorState, Facet, StateEffect, StateField, type Transaction } from '@codemirror/state'
+import { Decoration, type DecorationSet, EditorView, showTooltip, type Tooltip, type TooltipView, ViewPlugin, WidgetType } from '@codemirror/view'
 import { makeAnchor, paragraphs, type Resolved } from '@shared/anchors'
 import { isNotebookFresh, type MarkKind, type MarkRecord, type SceneFile } from '@shared/types'
 
@@ -37,6 +42,29 @@ export const addMarks = StateEffect.define<Array<{ record: MarkRecord; from: num
 export const removeMark = StateEffect.define<string>()
 export const removeAlertMarks = StateEffect.define<string>()
 
+/** Marks taken away by something the author did (accepting, editing): undo brings them back. */
+export const dropMarks = StateEffect.define<string[]>()
+/** Marks put in place by something the author did or undid (an edit's remaining pieces, an undo). */
+export const putMarks = StateEffect.define<Array<{ record: MarkRecord; from: number; to: number }>>({
+  map: (v, ch) => v.map((m) => ({ ...m, from: ch.mapPos(m.from, 1), to: ch.mapPos(m.to, -1) })).filter((m) => m.from < m.to)
+})
+
+/** The history's inverse of dropMarks and putMarks, so accepting and editing undo like text. */
+const invertMarks = invertedEffects.of((tr) => {
+  const dropped: string[] = []
+  const put: string[] = []
+  for (const e of tr.effects) {
+    if (e.is(dropMarks)) dropped.push(...e.value)
+    else if (e.is(putMarks)) put.push(...e.value.map((m) => m.record.id))
+  }
+  if (!dropped.length && !put.length) return []
+  const before = liveMarks(tr.startState).filter((m) => dropped.includes(m.record.id))
+  const out: StateEffect<unknown>[] = []
+  if (put.length) out.push(dropMarks.of(put))
+  if (before.length) out.push(putMarks.of(before.map((m) => ({ record: m.record, from: m.from, to: m.to }))))
+  return out
+})
+
 function deco(record: MarkRecord): Decoration {
   const cls =
     record.kind === 'suggested'
@@ -51,11 +79,6 @@ export const marksField = StateField.define<DecorationSet>({
   create: () => Decoration.none,
   update(value, tr) {
     let set = value.map(tr.changes)
-    if (tr.docChanged && !tr.annotation(machineEdit) && !tr.isUserEvent('undo') && !tr.isUserEvent('redo')) {
-      // The author edited inside a mark: the paragraph is now theirs and reviewed.
-      const touched = touchedByAuthor(value, tr)
-      if (touched.length) set = set.update({ filter: (_f, _t, d) => !touched.includes((d.spec.record as MarkRecord).id) })
-    }
     for (const e of tr.effects) {
       if (e.is(setMarks)) {
         set = Decoration.set(
@@ -66,6 +89,11 @@ export const marksField = StateField.define<DecorationSet>({
         set = set.update({ add: e.value.filter((m) => m.from < m.to).map((m) => deco(m.record).range(m.from, m.to)), sort: true })
       } else if (e.is(removeMark)) {
         set = set.update({ filter: (_f, _t, d) => (d.spec.record as MarkRecord).id !== e.value })
+      } else if (e.is(dropMarks)) {
+        const ids = new Set(e.value)
+        set = set.update({ filter: (_f, _t, d) => !ids.has((d.spec.record as MarkRecord).id) })
+      } else if (e.is(putMarks)) {
+        set = set.update({ add: e.value.filter((m) => m.from < m.to).map((m) => deco(m.record).range(m.from, m.to)), sort: true })
       } else if (e.is(removeAlertMarks)) {
         set = set.update({ filter: (_f, _t, d) => (d.spec.record as MarkRecord).alertId !== e.value })
       }
@@ -92,6 +120,78 @@ export function touchedByAuthor(value: DecorationSet, tr: Transaction): string[]
   })
   return touched
 }
+
+const WORD = /[\p{L}\p{N}'’]/u
+const HAS_WORD = /[\p{L}\p{N}]/u
+
+/**
+ * What stays Claude's of a shaded passage after an author edit: the words
+ * they did not touch, mapped into the new text. A deletion leaves the shade
+ * whole around the gap; typed words split it, and a word the author typed
+ * into the middle of becomes theirs whole. Null when the edit did not reach
+ * inside the passage.
+ */
+export function remainingPieces(tr: Transaction, from: number, to: number): Array<{ from: number; to: number }> | null {
+  const old = tr.startState.doc
+  const doc = tr.newDoc
+  const wordAt = (d: typeof old, pos: number): boolean => pos >= 0 && pos < d.length && WORD.test(d.sliceString(pos, pos + 1))
+  let inside = false
+  const cuts: Array<{ from: number; to: number; inWordLeft: boolean; inWordRight: boolean }> = []
+  const mf = tr.changes.mapPos(from, 1)
+  const mt = tr.changes.mapPos(to, -1)
+  tr.changes.iterChanges((fA, tA, fB, tB) => {
+    if ((fA < to && tA > from) || (fA === tA && fA > from && fA < to)) inside = true
+    // Typed words inside the passage are the author's.
+    if (tB > fB && fB < mt && tB > mf) {
+      cuts.push({
+        from: Math.max(fB, mf),
+        to: Math.min(tB, mt),
+        // The edit began or ended inside one of Claude's words: that word is the author's now.
+        inWordLeft: wordAt(old, fA - 1) && wordAt(old, fA),
+        inWordRight: wordAt(old, tA - 1) && wordAt(old, tA)
+      })
+    }
+  })
+  if (!inside) return null
+  const pieces: Array<{ from: number; to: number }> = []
+  let start = mf
+  let snapStart = false
+  for (const c of [...cuts, { from: mt, to: mt, inWordLeft: false, inWordRight: false }]) {
+    let a = start
+    let b = c.from
+    if (snapStart) while (a < b && wordAt(doc, a)) a++
+    if (c.inWordLeft) while (b > a && wordAt(doc, b - 1)) b--
+    while (a < b && /\s/.test(doc.sliceString(a, a + 1))) a++
+    while (b > a && /\s/.test(doc.sliceString(b - 1, b))) b--
+    if (b > a && HAS_WORD.test(doc.sliceString(a, b))) pieces.push({ from: a, to: b })
+    start = c.to
+    snapStart = c.inWordRight
+  }
+  return pieces
+}
+
+/**
+ * An author edit inside Claude's unreviewed or updated words: the mark keeps
+ * only the words they did not touch, as one or more pieces (the first keeps
+ * its id), and the history can put it back whole on undo.
+ */
+const splitOnEdit = EditorState.transactionExtender.of((tr) => {
+  if (!tr.docChanged || tr.annotation(machineEdit) || tr.isUserEvent('undo') || tr.isUserEvent('redo')) return null
+  const drop: string[] = []
+  const put: Array<{ record: MarkRecord; from: number; to: number }> = []
+  tr.startState.field(marksField, false)?.between(0, tr.startState.doc.length, (from, to, d) => {
+    const rec = d.spec.record as MarkRecord
+    if (rec.kind !== 'unreviewed' && rec.kind !== 'updated') return
+    const pieces = remainingPieces(tr, from, to)
+    if (!pieces) return
+    drop.push(rec.id)
+    // What the author had accepted no longer matches these words.
+    const { acceptedText: _accepted, ...kept } = rec
+    void _accepted
+    pieces.forEach((p, i) => put.push({ record: { ...kept, id: i === 0 ? rec.id : newMarkId() }, from: p.from, to: p.to }))
+  })
+  return drop.length ? { effects: [dropMarks.of(drop), putMarks.of(put)] } : null
+})
 
 class SuggestionWidget extends WidgetType {
   constructor(
@@ -168,7 +268,7 @@ export function markDraftedParagraphs(view: EditorView, from: number, to: number
   view.dispatch({ effects: addMarks.of(add) })
 }
 
-/** Put a suggestion's words (or a picked alternative to them) into the file. Accepting is reviewing, so no mark stays. */
+/** Put a suggestion's words (or a picked alternative to them) into the file. Accepting is reviewing, so no mark stays; undo brings it back. */
 export function acceptSuggestion(view: EditorView, id: string, instead?: string): void {
   const m = liveMarks(view.state).find((x) => x.record.id === id)
   if (!m || m.record.replacement === undefined) return
@@ -181,13 +281,13 @@ export function acceptSuggestion(view: EditorView, id: string, instead?: string)
     const sep = !atLineEnd ? ' ' : listy ? '\n' : '\n\n'
     view.dispatch({
       changes: { from: m.to, insert: sep + rep },
-      effects: removeMark.of(id),
+      effects: dropMarks.of([id]),
       annotations: machineEdit.of('claude')
     })
   } else {
     view.dispatch({
       changes: { from: m.from, to: m.to, insert: rep },
-      effects: removeMark.of(id),
+      effects: dropMarks.of([id]),
       annotations: machineEdit.of('claude')
     })
   }
@@ -227,68 +327,269 @@ export function sentenceAt(state: EditorState, pos: number): { from: number; to:
   return { from: line.from, to: line.to }
 }
 
-/** The hover window: icon-sized buttons that float at the end of the shade. */
-export const markHover = hoverTooltip(
-  (view, pos): Tooltip | null => {
-    let found: LiveMark | null = null
-    view.state.field(marksField).between(pos, pos, (from, to, d) => {
-      if (pos >= from && pos <= to) found = { record: d.spec.record as MarkRecord, from, to }
-    })
-    if (!found) return null
-    const mark: LiveMark = found
-    const hooks = view.state.facet(editorHooks)
-    const isProse = view.dom.classList.contains('ck-editor-prose')
-    return {
-      pos: mark.to,
-      above: false,
-      arrow: false,
-      create: () => {
-        const dom = document.createElement('div')
-        dom.className = 'ck-hover'
-        dom.setAttribute('role', 'group')
-        dom.title = describe(mark.record)
-        const button = (label: string, icon: string, cls: string, run: () => void): void => {
-          const b = document.createElement('button')
-          b.type = 'button'
-          b.className = `ck-hover-btn ${cls}`
-          b.setAttribute('aria-label', label)
-          b.title = label
-          b.innerHTML = icon
-          b.addEventListener('mousedown', (e) => e.preventDefault())
-          b.addEventListener('click', run)
-          dom.appendChild(b)
-        }
-        const rec = mark.record
-        const chat = (): void => {
-          if (hooks.attach) button('Talk about this in chat', ICONS.chat, 'chat', () => hooks.attach!(view, mark.from, mark.to))
-        }
-        if (rec.kind === 'suggested') {
-          // Accept, alternatives, chat, reject: talking it over comes before deciding.
-          button('Accept', ICONS.accept, 'accept', () => acceptSuggestion(view, rec.id))
-          if (isProse && hooks.suggestionAlternatives) button('Other ways to say this', ICONS.alt, 'alt', () => hooks.suggestionAlternatives!(view, rec, mark.from, mark.to))
-          chat()
-          button('Reject', ICONS.reject, 'reject', () => view.dispatch({ effects: removeMark.of(rec.id) }))
-          return { dom, offset: { x: 6, y: -29 } }
-        } else if (rec.kind === 'conflict') {
-          if (rec.alertId && hooks.openAlert) button('Open the alert', ICONS.alert, 'alert', () => hooks.openAlert!(rec.alertId!))
-        } else if (isNotebookFresh(rec)) {
-          // A new line in Claude's notebook: the shade goes once seen, with nothing to accept.
-        } else {
-          button('Accept', ICONS.accept, 'accept', () => view.dispatch({ effects: removeMark.of(rec.id) }))
-          if (isProse && hooks.alternatives) {
-            button('Other ways to say this sentence', ICONS.alt, 'alt', () => {
-              const s = sentenceAt(view.state, Math.min(Math.max(pos, mark.from), mark.to))
-              hooks.alternatives!(view, s.from, s.to)
-            })
-          }
-        }
-        chat()
-        // Sit on the last line of the shade, just past its end.
-        return { dom, offset: { x: 6, y: -29 } }
-      }
+/** A live mark by id, where it is now. */
+export function markById(state: EditorState, id: string): LiveMark | null {
+  let found: LiveMark | null = null
+  state.field(marksField, false)?.between(0, state.doc.length, (from, to, d) => {
+    if ((d.spec.record as MarkRecord).id === id) {
+      found = { record: d.spec.record as MarkRecord, from, to }
+      return false
     }
-  },
-  { hoverTime: 250 }
+    return undefined
+  })
+  return found
+}
+
+/** What Accept does to a mark: shaded words lose the shade; a suggestion's words go into the file. */
+export function acceptable(rec: MarkRecord): boolean {
+  return (rec.kind === 'unreviewed' || rec.kind === 'updated' || (rec.kind === 'suggested' && rec.replacement !== undefined)) && !isNotebookFresh(rec)
+}
+
+/**
+ * Accept several marks at once, as one undo step: shades go, and suggestions
+ * put their words in the file. Suggestions that overlap one already taken are
+ * left for the author. Returns how many were accepted.
+ */
+export function acceptMarks(view: EditorView, ids: string[]): number {
+  const want = new Set(ids)
+  const marks = liveMarks(view.state).filter((m) => want.has(m.record.id) && acceptable(m.record))
+  if (!marks.length) return 0
+  const doc = view.state.doc
+  const changes: Array<{ from: number; to?: number; insert: string }> = []
+  const taken: Array<{ from: number; to: number }> = []
+  const accepted: string[] = []
+  for (const m of marks) {
+    const rec = m.record
+    if (rec.kind !== 'suggested') {
+      accepted.push(rec.id)
+      continue
+    }
+    const from = rec.insert === 'after' ? m.to : m.from
+    if (taken.some((t) => from < t.to && m.to > t.from) || taken.some((t) => t.from === from && t.to === from)) continue
+    taken.push({ from, to: m.to })
+    accepted.push(rec.id)
+    if (rec.insert === 'after') {
+      const line = doc.lineAt(m.to)
+      const listy = /^\s*([-*+]|\d+\.)\s/.test(line.text) || /^\s*([-*+]|\d+\.)\s/.test(rec.replacement!)
+      const sep = m.to !== line.to ? ' ' : listy ? '\n' : '\n\n'
+      changes.push({ from: m.to, insert: sep + rec.replacement! })
+    } else {
+      changes.push({ from: m.from, to: m.to, insert: rec.replacement! })
+    }
+  }
+  view.dispatch({ changes, effects: dropMarks.of(accepted), annotations: machineEdit.of('claude') })
+  return accepted.length
+}
+
+/** Marks a range of text touches that Accept can take. */
+export function acceptableIn(state: EditorState, from: number, to: number): LiveMark[] {
+  return liveMarks(state).filter((m) => acceptable(m.record) && m.from < to && m.to > from)
+}
+
+// ---- The hover window -------------------------------------------------------
+//
+// Opens after the pointer rests on a mark, at the end of the mark's shade. It
+// stays while the pointer is anywhere over the shade or the window, and for a
+// moment after it leaves, so the buttons can be reached from anywhere in a long
+// paragraph without the window vanishing on the way.
+
+const OPEN_MS = 250
+const SWITCH_MS = 450
+const GRACE_MS = 700
+
+const setHover = StateEffect.define<string | null>()
+const hoverField = StateField.define<string | null>({
+  create: () => null,
+  update(id, tr) {
+    // Typing hides the window so it never sits on the words being written; moving the pointer brings it back.
+    if (tr.docChanged) id = null
+    for (const e of tr.effects) if (e.is(setHover)) id = e.value
+    return id
+  }
+})
+
+const tooltipCache = new Map<string, Tooltip>()
+const hoverTooltip = showTooltip.compute([hoverField, marksField], (state) => {
+  const id = state.field(hoverField)
+  const m = id ? markById(state, id) : null
+  if (!id || !m) return null
+  let tip = tooltipCache.get(id)
+  if (!tip) {
+    tooltipCache.clear()
+    tip = { pos: m.to, above: false, arrow: false, create: (view) => hoverWindow(view, id) }
+    tooltipCache.set(id, tip)
+  }
+  return tip
+})
+
+function hoverWindow(view: EditorView, id: string): TooltipView {
+  const live = (): LiveMark | null => markById(view.state, id)
+  const start = live()
+  const dom = document.createElement('div')
+  dom.className = 'ck-hover'
+  dom.setAttribute('role', 'group')
+  const close = (): void => view.dispatch({ effects: setHover.of(null) })
+  const tip: TooltipView = {
+    dom,
+    offset: { x: 6, y: -29 },
+    // Sit on the last line of the shade, just past its end, wherever the mark is now.
+    getCoords: (pos) => {
+      const m = live()
+      return view.coordsAtPos(m ? m.to : pos, -1) ?? (null as unknown as DOMRect)
+    }
+  }
+  if (!start) return tip
+  const rec = start.record
+  dom.title = describe(rec)
+  const hooks = view.state.facet(editorHooks)
+  const isProse = view.dom.classList.contains('ck-editor-prose')
+  const button = (label: string, icon: string, cls: string, run: (m: LiveMark) => void): void => {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.className = `ck-hover-btn ${cls}`
+    b.setAttribute('aria-label', label)
+    b.title = label
+    b.innerHTML = icon
+    b.addEventListener('mousedown', (e) => e.preventDefault())
+    b.addEventListener('click', () => {
+      const m = live()
+      close()
+      if (m) run(m)
+    })
+    dom.appendChild(b)
+  }
+  const chat = (): void => {
+    if (hooks.attach) button('Talk about this in chat', ICONS.chat, 'chat', (m) => hooks.attach!(view, m.from, m.to))
+  }
+  if (rec.kind === 'suggested') {
+    // Accept, alternatives, chat, reject: talking it over comes before deciding.
+    button('Accept', ICONS.accept, 'accept', (m) => acceptSuggestion(view, m.record.id))
+    if (isProse && hooks.suggestionAlternatives) button('Other ways to say this', ICONS.alt, 'alt', (m) => hooks.suggestionAlternatives!(view, m.record, m.from, m.to))
+    chat()
+    button('Reject', ICONS.reject, 'reject', (m) => view.dispatch({ effects: dropMarks.of([m.record.id]) }))
+    return tip
+  } else if (rec.kind === 'conflict') {
+    if (rec.alertId && hooks.openAlert) button('Open the alert', ICONS.alert, 'alert', () => hooks.openAlert!(rec.alertId!))
+  } else if (isNotebookFresh(rec)) {
+    // A new line in Claude's notebook: the shade goes once seen, with nothing to accept.
+  } else {
+    button('Accept', ICONS.accept, 'accept', (m) => acceptMarks(view, [m.record.id]))
+    if (isProse && hooks.alternatives) {
+      button('Other ways to say this sentence', ICONS.alt, 'alt', (m) => {
+        const at = hoverPoint.get(view) ?? m.from
+        const s = sentenceAt(view.state, Math.min(Math.max(at, m.from), m.to))
+        hooks.alternatives!(view, s.from, s.to)
+      })
+    }
+  }
+  chat()
+  return tip
+}
+
+/** Where in the text the pointer last rested on the shown mark: the sentence Alternatives offers to rework. */
+const hoverPoint = new WeakMap<EditorView, number>()
+
+const hoverPlugin = ViewPlugin.fromClass(
+  class {
+    openTimer: ReturnType<typeof setTimeout> | null = null
+    closeTimer: ReturnType<typeof setTimeout> | null = null
+    pending: string | null = null
+    constructor(readonly view: EditorView) {
+      view.dom.addEventListener('mousemove', this.move)
+      view.dom.addEventListener('mouseleave', this.leave)
+    }
+    get shown(): string | null {
+      return this.view.state.field(hoverField)
+    }
+    update(): void {
+      // The mark went (accepted, rejected, edited away): so does its window.
+      const id = this.shown
+      if (id && !markById(this.view.state, id)) setTimeout(() => this.shown === id && !markById(this.view.state, id) && this.set(null))
+    }
+    set(id: string | null): void {
+      this.cancelOpen()
+      this.cancelClose()
+      if (this.shown !== id) this.view.dispatch({ effects: setHover.of(id) })
+    }
+    cancelOpen(): void {
+      if (this.openTimer) clearTimeout(this.openTimer)
+      this.openTimer = null
+      this.pending = null
+    }
+    cancelClose(): void {
+      if (this.closeTimer) clearTimeout(this.closeTimer)
+      this.closeTimer = null
+    }
+    scheduleClose(): void {
+      if (this.closeTimer || !this.shown) return
+      this.closeTimer = setTimeout(() => {
+        this.closeTimer = null
+        this.set(null)
+      }, GRACE_MS)
+    }
+    /** Over the shown mark's text, or the blank space beside its lines. */
+    overShown(x: number, y: number): boolean {
+      const m = this.shown ? markById(this.view.state, this.shown) : null
+      if (!m) return false
+      const top = this.view.coordsAtPos(m.from, 1)
+      const bottom = this.view.coordsAtPos(m.to, -1)
+      if (!top || !bottom || y < top.top - 2 || y > bottom.bottom + 2) return false
+      const pos = this.view.posAtCoords({ x, y }, false)
+      return pos >= m.from && pos <= m.to
+    }
+    move = (e: MouseEvent): void => {
+      const target = e.target as HTMLElement | null
+      if (target?.closest?.('.ck-hover')) {
+        this.cancelClose()
+        this.cancelOpen()
+        return
+      }
+      // Dragging a selection opens nothing.
+      if (e.buttons) {
+        this.cancelOpen()
+        return
+      }
+      const el = target?.closest?.('[data-mark-id]')
+      const id = el && this.view.contentDOM.contains(el) ? el.getAttribute('data-mark-id') : null
+      const shown = this.shown
+      const onShown = shown !== null && (id === shown || this.overShown(e.clientX, e.clientY))
+      if (onShown) {
+        this.cancelClose()
+        const pos = this.view.posAtCoords({ x: e.clientX, y: e.clientY })
+        if (pos !== null) hoverPoint.set(this.view, pos)
+      } else this.scheduleClose()
+      if (!id || id === shown) {
+        this.cancelOpen()
+        return
+      }
+      if (this.pending === id) return
+      this.cancelOpen()
+      this.pending = id
+      const at = this.view.posAtCoords({ x: e.clientX, y: e.clientY })
+      this.openTimer = setTimeout(
+        () => {
+          this.openTimer = null
+          this.pending = null
+          if (!markById(this.view.state, id)) return
+          if (at !== null) hoverPoint.set(this.view, at)
+          this.set(id)
+        },
+        shown ? SWITCH_MS : OPEN_MS
+      )
+    }
+    leave = (e: MouseEvent): void => {
+      this.cancelOpen()
+      const to = e.relatedTarget as HTMLElement | null
+      if (to?.closest?.('.ck-hover')) return
+      this.scheduleClose()
+    }
+    destroy(): void {
+      this.cancelOpen()
+      this.cancelClose()
+      this.view.dom.removeEventListener('mousemove', this.move)
+      this.view.dom.removeEventListener('mouseleave', this.leave)
+    }
+  }
 )
 
-export const marksExtension = [marksField, suggestionWidgets, markHover]
+export const marksExtension = [marksField, suggestionWidgets, hoverField, hoverTooltip, hoverPlugin, splitOnEdit, invertMarks]

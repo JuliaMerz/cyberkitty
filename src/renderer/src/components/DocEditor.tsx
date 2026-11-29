@@ -270,7 +270,12 @@ export function DocEditor(props: Props): React.JSX.Element {
       const text = view.state.doc.toString()
       const healed = healMarks(text, e.records)
       const add = healed.marks.map((record) => ({ record, from: healed.ranges.get(record.id)!.from, to: healed.ranges.get(record.id)!.to }))
-      if (add.length) view.dispatch({ effects: addMarks.of(add) })
+      if (!add.length) return
+      view.dispatch({ effects: addMarks.of(add) })
+      // Claude's new marks reach the sidecar at once, so the history sees them even if the author answers them within a moment.
+      clearTimeout(timers.marks)
+      delete timers.marks
+      void saveMarks()
     })
     const offRemoved = ck.onMarksRemoved((e) => {
       if (e.key === key && view) view.dispatch({ effects: removeAlertMarks.of(e.alertId) })
