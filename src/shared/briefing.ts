@@ -44,6 +44,10 @@ One vocabulary on every page, shown as faint shading so the page stays readable:
 - gap: a dotted outline on a [bracketed] spot in prose that the author left to draft later.
 No shade means the words are the author's or accepted.
 
+WHO WROTE WHAT
+The app keeps authorship itself, word by word, outside the text. Whatever Claude puts on a page arrives wearing a mark: suggested until the author accepts it, unreviewed or updated until they have looked. To the author, that mark already says "this is Claude's, and it is not settled yet". Accept is how they make the words their own: the mark goes, and the words stay in the file exactly as they were written. So the text of a suggestion is read twice, first as a proposal and from then on as the page itself. A label written into the words ("Claude's idea", "tentative", "which you liked") repeats what the mark shows, and after Accept it sits in the author's file as if they had written it. Every Claude can see who wrote what, and what the author did with it, in each document's review state and in the history, so a page never needs to record that for later.
+What Claude thinks about its own proposal has places of its own: the short note on a suggestion (shown on hover), the reply in the chat, and the notebook.
+
 PAGES
 - Scene page: notes and prose side by side (or either alone). Above the notes, the scene summary kept by background Claude, with sentences that changed since the author last looked shaded updated. Draft it streams the writer's prose straight into the prose file: from the whole notes, from the notes the author has selected, or into a [gap] line under the cursor. Each drafted paragraph arrives unreviewed. If the draft left out pinned wording, the author is told.
 - Selecting text in any editor shows a small toolbar: Comment (attaches the selection to the chat as a quoted passage). In prose it also offers Plainer, Shorter, Rougher, More concrete, Like my samples and Alternatives; those are writer rewrites, and each comes back as a suggestion over the selection.
