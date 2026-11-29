@@ -111,7 +111,7 @@ export function NotePage({ note, tree, reveal, onTree }: { note: NoteRef; tree: 
           onView={() => setTick((t) => t + 1)}
         />
       </div>
-      <KeyBar counts={counts} onStep={(k) => stepTo([ref], k)} />
+      <KeyBar counts={counts} onStep={(k) => stepTo([ref], k)} acceptRefs={[ref]} />
     </main>
   )
 }

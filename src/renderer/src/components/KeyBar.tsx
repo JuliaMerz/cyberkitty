@@ -3,7 +3,7 @@ import { EditorSelection } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
 import { MARK_HELP, MARK_ORDER, type AnyMarkKind, type DocRef } from '@shared/types'
 import { editorFor, onEditorsChanged } from '../appContext'
-import { liveMarks } from '../editor/marks'
+import { acceptable, acceptMarks, liveMarks } from '../editor/marks'
 import { banField, countDerived, findGaps } from '../editor/tools'
 import { findTells } from '@shared/tells'
 
@@ -48,8 +48,28 @@ export function stepTo(refs: DocRef[], kind: AnyMarkKind): void {
   next.v.dispatch({ selection: EditorSelection.range(next.r.from, next.r.to), scrollIntoView: true })
 }
 
+function openViews(refs: DocRef[]): EditorView[] {
+  return refs.map(editorFor).filter((v): v is EditorView => Boolean(v))
+}
+
+/** Claude's shaded words in a page's open editors that Accept all would take (not suggestions). */
+export function shadedIn(refs: DocRef[]): number {
+  return openViews(refs).reduce((n, v) => n + liveMarks(v.state).filter((m) => m.record.kind !== 'suggested' && acceptable(m.record)).length, 0)
+}
+
+/** Accept every unreviewed and updated passage on the page: the shades go, the words stay. One undo per editor. */
+export function acceptAllIn(refs: DocRef[]): void {
+  for (const v of openViews(refs)) {
+    const ids = liveMarks(v.state)
+      .filter((m) => m.record.kind !== 'suggested' && acceptable(m.record))
+      .map((m) => m.record.id)
+    if (ids.length) acceptMarks(v, ids)
+  }
+}
+
 /** The key: every page lists the same marks in the same order, with counts where they apply. */
-export function KeyBar({ counts, onStep }: { counts?: Counts; onStep?: (k: AnyMarkKind) => void }): React.JSX.Element {
+export function KeyBar({ counts, onStep, acceptRefs }: { counts?: Counts; onStep?: (k: AnyMarkKind) => void; acceptRefs?: DocRef[] }): React.JSX.Element {
+  const shaded = acceptRefs ? shadedIn(acceptRefs) : 0
   return (
     <footer className="keybar" aria-label="Key to the marks on this page">
       <span className="keybar-title">Key</span>
@@ -63,6 +83,16 @@ export function KeyBar({ counts, onStep }: { counts?: Counts; onStep?: (k: AnyMa
       ))}
       <span className="keybar-item">no shade: yours, or accepted</span>
       {onStep && <span className="keybar-hint">click a name to step through them</span>}
+      {acceptRefs && shaded > 0 && (
+        <button
+          type="button"
+          className="keybar-accept"
+          onClick={() => acceptAllIn(acceptRefs)}
+          title="Accept every unreviewed and updated passage on this page: the shades go, the words stay. Suggestions wait for you; to take several, select them and press Accept. Undo (Ctrl+Z) in the editor brings the shades back."
+        >
+          Accept all {shaded}
+        </button>
+      )}
     </footer>
   )
 }

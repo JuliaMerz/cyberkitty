@@ -110,7 +110,7 @@ export function DocPage({ name, reveal, extra }: { name: PageName; reveal?: { qu
           onView={() => setTick((t) => t + 1)}
         />
       </div>
-      <KeyBar counts={counts} onStep={(k) => stepTo([ref], k)} />
+      <KeyBar counts={counts} onStep={(k) => stepTo([ref], k)} acceptRefs={[ref]} />
     </main>
   )
 }

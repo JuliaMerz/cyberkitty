@@ -5,7 +5,7 @@
 import { EditorSelection, Prec, StateEffect, StateField, type EditorState, type Extension } from '@codemirror/state'
 import { Decoration, type DecorationSet, EditorView, keymap, showTooltip, type Tooltip, ViewPlugin, type ViewUpdate, WidgetType } from '@codemirror/view'
 import { findTells } from '@shared/tells'
-import { editorHooks, liveMarks, machineEdit, removeMark } from './marks'
+import { acceptableIn, acceptMarks, editorHooks, liveMarks, machineEdit, marksChanged, removeMark } from './marks'
 
 // ---- Tells and gaps ---------------------------------------------------------
 
@@ -100,6 +100,22 @@ function selectionTooltip(state: EditorState, prose: boolean): readonly Tooltip[
           dom.appendChild(b)
         }
         const range = (): { from: number; to: number } => view.state.selection.main
+        // Everything of Claude's the selection touches, accepted in one go (one undo).
+        const claudes = acceptableIn(state, sel.from, sel.to)
+        if (claudes.length) {
+          const shades = claudes.filter((m) => m.record.kind !== 'suggested').length
+          const sugs = claudes.length - shades
+          const what = [shades ? `${shades} shaded passage${shades === 1 ? '' : 's'}` : '', sugs ? `${sugs} suggestion${sugs === 1 ? '' : 's'}` : ''].filter(Boolean).join(' and ')
+          add(
+            claudes.length === 1 ? 'Accept' : `Accept ${claudes.length}`,
+            'accept',
+            () => {
+              const r = range()
+              acceptMarks(view, acceptableIn(view.state, r.from, r.to).map((m) => m.record.id))
+            },
+            `Accept everything of Claude’s in the selection: ${what}. Shaded words keep their words and lose the shade; suggestions put their words in. Undo brings it all back.`
+          )
+        }
         if (hooks.attach) add('Comment', 'comment', () => hooks.attach!(view, range().from, range().to), 'Attach this passage to a chat message')
         if (prose && hooks.humanize) {
           for (const [tool, label] of PROSE_TOOLS) add(label, 'tool', () => hooks.humanize!(view, tool, range().from, range().to), `The writer rewrites the selection: ${label.toLowerCase()}. Arrives as a suggestion.`)
@@ -114,7 +130,7 @@ function selectionTooltip(state: EditorState, prose: boolean): readonly Tooltip[
 export function selectionTools(prose: boolean): Extension {
   return StateField.define<readonly Tooltip[]>({
     create: (s) => selectionTooltip(s, prose),
-    update: (tips, tr) => (tr.docChanged || tr.selection ? selectionTooltip(tr.state, prose) : tips),
+    update: (tips, tr) => (tr.docChanged || tr.selection || marksChanged(tr) ? selectionTooltip(tr.state, prose) : tips),
     provide: (f) => showTooltip.computeN([f], (s) => s.field(f))
   })
 }
