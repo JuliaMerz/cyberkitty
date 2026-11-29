@@ -30,6 +30,19 @@ export type PageName =
   | 'outline.md'
   | 'style.md'
   | 'bible.md'
+  | 'notebook.md'
+
+/** Claude's notebook: its own page of working notes (spec, "Claude's notebook"). */
+export const NOTEBOOK_PAGE = 'notebook.md' as const
+export const NOTEBOOK_TITLE = 'Claude’s notebook'
+/** The origin note of the shade on lines Claude wrote in its notebook since the author last looked. */
+export const NOTEBOOK_FRESH = 'new in Claude’s notebook'
+export const NOTEBOOK_TEMPLATE = '# Claude’s notebook\n\n## How we work\n\n## Decisions, and why\n\n## Open questions\n\n## What I am holding\n'
+
+/** Whether a mark is the shade on a fresh notebook line: seen, never accepted. */
+export function isNotebookFresh(m: { kind: string; origin: { note?: string } }): boolean {
+  return m.kind === 'updated' && m.origin.note === NOTEBOOK_FRESH
+}
 
 export const DIRECTION_PAGES: Array<{ name: PageName; title: string; hint: string }> = [
   { name: 'summary.md', title: 'Summary', hint: 'The premise and where the story is heading, one page at most.' },
@@ -191,6 +204,8 @@ export interface BookTree {
   order: string[]
   openAlerts: number
   divergedOutline: number
+  /** Lines Claude wrote in its notebook that the author has not seen yet. */
+  notebookFresh: number
 }
 
 export interface DocContent {

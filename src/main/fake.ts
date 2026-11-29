@@ -60,6 +60,16 @@ export const fake = {
         return { title: 'Sketch', kind: 'other', svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100"><text x="10" y="50">diagram</text></svg>' }
       case 'outline-check':
         return { diverged: [] }
+      case 'fold': {
+        const turns = /<turns_to_fold_in>\n([\s\S]*?)\n<\/turns_to_fold_in>/.exec(user)?.[1] ?? ''
+        const first = turns.split('\n').find((l) => !l.startsWith('---')) ?? ''
+        return { summary: `Earlier: ${first.slice(0, 200)}`, notebook: /prefer/i.test(turns) ? [{ heading: 'How we work', text: 'The author prefers short replies.' }] : [] }
+      }
+      case 'notebook-fill': {
+        const chat = /<conversation_so_far>\n([\s\S]*?)\n<\/conversation_so_far>/.exec(user)?.[1] ?? ''
+        const said = /Author[^:]*: ([^\n]+)/.exec(chat)?.[1] ?? ''
+        return { entries: said ? [{ heading: 'Open questions', text: `From the chat so far: ${said.slice(0, 120)}` }] : [] }
+      }
       default:
         return {}
     }
@@ -73,7 +83,8 @@ export const fake = {
     if (toolResult && toolResult.type === 'tool_result') {
       const out = typeof toolResult.content === 'string' ? toolResult.content : JSON.stringify(toolResult.content)
       const link = /Link: (ck:\S+)/.exec(out)?.[1]
-      reply = link ? `I suggested [a new beat](${link}) in your notes.` : `That did not work: ${out}`
+      if (link?.startsWith('ck:page/notebook.md')) reply = `I put that in [my notebook](${link}).`
+      else reply = link ? `I suggested [a new beat](${link}) in your notes.` : `That did not work: ${out}`
     } else {
       const text = blocks.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('\n')
       const scene = /scene_id="([^"]+)"/.exec(text)?.[1]
@@ -91,6 +102,18 @@ export const fake = {
               input: { doc: { scene_id: scene, file: 'notes' }, after_quote: paragraph, text: '- A gull lands on the rail and nobody shoos it.', note: 'texture' },
               caller: { type: 'direct' }
             }
+          ] as AgentTurnResult['content'],
+          stopReason: 'tool_use',
+          model: 'fake-planner',
+          costUsd: 0
+        }
+      }
+      if (/\bremember\b/i.test(message)) {
+        const what = message.replace(/^[\s\S]*?\bremember\b( that)?\s*/i, '').trim().replace(/[.!?]*$/, '.') || 'The author asked me to remember this.'
+        return {
+          content: [
+            { type: 'text', text: 'I will keep that.', citations: null },
+            { type: 'tool_use', id: `toolu_fake_${Date.now()}`, name: 'write_notebook', input: { edits: [{ op: 'add', heading: 'How we work', text: what.charAt(0).toUpperCase() + what.slice(1) }] }, caller: { type: 'direct' } }
           ] as AgentTurnResult['content'],
           stopReason: 'tool_use',
           model: 'fake-planner',

@@ -26,7 +26,8 @@ import { drawDiagram } from './diagrams'
 import { EXPORT_NAMES, exportMarkdown, type ExportKind } from './export'
 import { DraftJob, draftsInFlight } from './drafts'
 import { moveManuscriptFolder, moveNoteFolder, rewriteIds } from './folders'
-import { healChat } from './chatmemory'
+import { fillNotebook, healChat } from './chatmemory'
+import { ensureNotebook } from './notebook'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 
@@ -79,6 +80,9 @@ async function openBook(dir: string): Promise<BookTree | null> {
   // Write the bible's Markdown files (books from before them get them now).
   await bibleStore.update((all) => all).catch(() => undefined)
   await healChat().catch(() => undefined)
+  // Claude's notebook: books from before it get the four headings now, and, if they have a conversation, one fill from it.
+  await ensureNotebook().catch((err: unknown) => console.error('notebook:', err))
+  void fillNotebook().catch((err: unknown) => console.error('notebook:', err))
   void state.history.snapshot('Opened the book')
   return treeWithCounts(state.book)
 }

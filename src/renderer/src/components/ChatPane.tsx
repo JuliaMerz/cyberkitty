@@ -134,7 +134,12 @@ export function ChatPane({ place, passages, onRemovePassage, onClearPassages, fo
 }
 
 function Entry({ entry }: { entry: ChatEntry }): React.JSX.Element {
-  if (entry.role === 'activity') return <div className="chat-activity">Claude {entry.text}</div>
+  if (entry.role === 'activity')
+    return (
+      <div className="chat-activity">
+        Claude <Inline text={entry.text} />
+      </div>
+    )
   return (
     <div className={`chat-entry ${entry.role}${entry.error ? ' error' : ''}`}>
       {entry.role === 'author' && entry.place && <div className="mono muted chat-where">on {entry.place.label}</div>}

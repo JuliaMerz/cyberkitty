@@ -74,6 +74,9 @@ export async function notesMarkdown(b: Book): Promise<string> {
   }
   const planned = nest(await b.readPage('bible.md'), 1)
   if (planned && planned.replace(/^-\s*$/gm, '').trim()) out.push('## Planned bible', planned)
+  // Claude's notebook is planning too: in this file, never in the manuscript.
+  const notebook = nest(await b.readPage('notebook.md'), 1)
+  if (notebook.replace(/^#.*$/gm, '').trim()) out.push('## Claude’s notebook', notebook)
   const notes = await b.notes()
   const note = (id: string, level: number): string[] => {
     const n = notes.find((x) => x.id === id)

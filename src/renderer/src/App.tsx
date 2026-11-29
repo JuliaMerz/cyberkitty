@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { banList } from '@shared/tells'
-import type { BookTree, JobStatus, NavTarget, NotePlace, NoteRef, PassageRef, Place, Settings, SpendSummary } from '@shared/types'
+import { NOTEBOOK_PAGE, NOTEBOOK_TITLE, type BookTree, type JobStatus, type NavTarget, type NotePlace, type NoteRef, type PassageRef, type Place, type Settings, type SpendSummary } from '@shared/types'
 import { AppCtx, type AppApi } from './appContext'
 import { Rail } from './components/Rail'
 import { ScenePage } from './components/ScenePage'
@@ -176,7 +176,8 @@ export function App(): React.JSX.Element {
     else if (route.kind === 'chapter') {
       const c = tree.chapters.find((x) => x.id === route.chapterId)
       setPlace({ label: c ? `Chapter ${c.number}: ${c.title}` : 'Chapter', page: 'chapter', chapterId: route.chapterId })
-    } else if (route.kind === 'page') setPlace({ label: route.name.replace('.md', '').replace(/^./, (x) => x.toUpperCase()), page: 'page', pageName: route.name })
+    } else if (route.kind === 'page')
+      setPlace({ label: route.name === NOTEBOOK_PAGE ? NOTEBOOK_TITLE : route.name.replace('.md', '').replace(/^./, (x) => x.toUpperCase()), page: 'page', pageName: route.name })
     else if (route.kind === 'note') {
       const n = allNotes(tree).find((x) => x.id === route.id)
       setPlace({ label: `${n?.title ?? 'a note'} (a note)`, page: 'note', noteId: route.id, chapterId: tree.chapters.find((c) => c.id === n?.folder)?.id })

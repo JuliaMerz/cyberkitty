@@ -20,6 +20,7 @@ import {
   marksField,
   newMarkId,
   removeAlertMarks,
+  removeMark,
   setMarks,
   touchedByAuthor
 } from '../editor/marks'
@@ -43,6 +44,8 @@ interface Props {
   onUpdate?: (u: ViewUpdate) => void
   /** Called after an edit from outside the app was taken in. */
   onExternal?: () => void
+  /** Marks that go once the author has seen them: dropped when they leave the page (Claude's fresh notebook lines). */
+  clearOnLeave?: (m: MarkRecord) => boolean
 }
 
 interface AltState {
@@ -278,6 +281,14 @@ export function DocEditor(props: Props): React.JSX.Element {
       offFile()
       offAdded()
       offRemoved()
+      // Seen: the shades that only said "new" go, saved with the rest below.
+      const seen = propsRef.current.clearOnLeave
+      if (view && seen) {
+        const ids = exportMarks(view.state)
+          .filter(seen)
+          .map((m) => m.id)
+        if (ids.length) view.dispatch({ effects: ids.map((id) => removeMark.of(id)) })
+      }
       void flush()
       unregister()
       propsRef.current.onView?.(null)

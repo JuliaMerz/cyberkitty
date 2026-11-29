@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { DIRECTION_PAGES, NOTES_DIR, type BookTree, type ChapterRef, type JobStatus, type NotePlace, type NoteRef, type PartRef, type SpendSummary } from '@shared/types'
+import { DIRECTION_PAGES, NOTEBOOK_PAGE, NOTEBOOK_TITLE, NOTES_DIR, type BookTree, type ChapterRef, type JobStatus, type NotePlace, type NoteRef, type PartRef, type SpendSummary } from '@shared/types'
 import type { Route } from '../App'
 
 interface Props {
@@ -34,6 +34,15 @@ export function NoteGlyph(): React.JSX.Element {
   return (
     <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true" className="icon note-glyph">
       <path d="M4 2.5h5.5L12.5 5.5v8H4z M9.5 2.5v3h3 M6 8.5h4.5 M6 11h3" />
+    </svg>
+  )
+}
+
+/** The glyph of Claude's notebook: a bound notebook with a ribbon. */
+export function NotebookGlyph(): React.JSX.Element {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true" className="icon notebook-glyph">
+      <path d="M4 2.5h8v11H4z M6 2.5v11 M10 2.5v4l-1-1-1 1v-4" />
     </svg>
   )
 }
@@ -114,6 +123,7 @@ export function Rail({ tree, route, spend, job, chatOpen, onOpen, onNewChapter, 
   const toggle = (id: string): void => setCollapsed((s) => ({ ...s, [id]: isOpen(id) }))
   const pct = spend.capUsd > 0 ? Math.min(100, (spend.todayUsd / spend.capUsd) * 100) : 0
   const is = (kind: Route['kind'], extra?: (r: Route) => boolean): boolean => route?.kind === kind && (!extra || extra(route))
+  const notebookHere = route?.kind === 'page' && route.name === NOTEBOOK_PAGE
 
   // A note: a quieter row with a note glyph and no status.
   // Rows inside a chapter (its scenes and notes) carry `indent`.
@@ -273,6 +283,16 @@ export function Rail({ tree, route, spend, job, chatOpen, onOpen, onNewChapter, 
 
       <div className="rail-group rail-notes">
         <div className="rail-heading">Notes</div>
+        <button
+          className={`rail-row rail-note rail-notebook${notebookHere ? ' current' : ''}`}
+          onClick={() => onOpen({ kind: 'page', name: NOTEBOOK_PAGE })}
+          aria-current={notebookHere ? 'page' : undefined}
+          title={`${NOTEBOOK_PAGE}: Claude’s own working notes`}
+        >
+          <NotebookGlyph />
+          <span className="rail-scene-title">{NOTEBOOK_TITLE}</span>
+          {tree.notebookFresh > 0 && <span className="rail-dot" role="status" aria-label={`${tree.notebookFresh} new line${tree.notebookFresh === 1 ? '' : 's'}`} title={`${tree.notebookFresh} new since you last looked`} />}
+        </button>
         {notesFolder(NOTES_DIR, 0)}
         <NewItem label="New note" onCreate={(t) => onNewNote(t, { where: 'notes' })} />
         <NewItem label="New folder" placeholder="Folder name" onCreate={(name) => onNewNoteFolder(name)} />

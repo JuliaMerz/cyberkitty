@@ -20,6 +20,7 @@ CyberKitty is a desktop app for writing fiction with Claude one scene at a time.
 **Talking it through**
 - One chat for the whole book, beside every page. It knows the page, paragraph and selection you are on. Claude acts on the page only through suggestions, and never writes prose itself: it briefs the writer. Links in its replies go to the passage, wearing that passage's mark.
 - Claude can make chapters and scenes when you ask, and bring prose you pasted into the chat into a new scene word for word. It can search the web and read pages (Settings can turn this off); what it looked up shows in the chat, with its sources under the reply.
+- Claude keeps a notebook, `notebook.md`, first in the Notes group: how you like to work, what you decided and why, open questions, and what it is holding. It writes there directly and every Claude reads it; new lines are shaded until you have looked, and your edits stick.
 - The conversation is saved in the book folder and carries on after a restart: the newer turns word for word, older ones as a running summary, and Claude can search every turn and everything that happened.
 
 **The book around the scene**
@@ -46,6 +47,7 @@ book.md                                        # Title
 summary.md theme.md tropes.md characters.md outline.md   direction pages
 style.md                                       the style page, read by every writing prompt
 bible.md                                       planned bible entries, by hand
+notebook.md                                    Claude's notebook: its working notes, open to you
 bible/characters.md events.md movements.md places.md world.md   the story bible, kept from the text; edit freely
 manuscript/01-the-harbor/chapter.md            # The Harbor
 manuscript/01-the-harbor/01-arrival.md         prose only

@@ -31,7 +31,7 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { describeEdits } from '@shared/edits'
-import { DIRECTION_PAGES, docKey, type BibleEntry, type DocRef, type MarkRecord, type PageName } from '@shared/types'
+import { DIRECTION_PAGES, docKey, isNotebookFresh, NOTEBOOK_PAGE, type BibleEntry, type DocRef, type MarkRecord, type PageName } from '@shared/types'
 import { bibleLine } from './context'
 import { META, markListeners, type Book } from './project'
 import { requireBook, state } from './state'
@@ -119,12 +119,16 @@ export function lastSeq(): number {
   return seq
 }
 
-const PAGES: PageName[] = ['book.md', ...DIRECTION_PAGES.map((p) => p.name), 'bible.md']
+const PAGES: PageName[] = ['book.md', ...DIRECTION_PAGES.map((p) => p.name), 'bible.md', NOTEBOOK_PAGE]
+
+function pageLabel(name: PageName): string {
+  return name === NOTEBOOK_PAGE ? `Claude’s notebook (${NOTEBOOK_PAGE})` : `the ${name} page`
+}
 
 async function readDocs(): Promise<Doc[]> {
   const b = requireBook()
   const out: Doc[] = []
-  for (const name of PAGES) out.push({ ref: { kind: 'page', name }, label: `the ${name} page`, text: await b.readPage(name) })
+  for (const name of PAGES) out.push({ ref: { kind: 'page', name }, label: pageLabel(name), text: await b.readPage(name) })
   const tree = await b.tree()
   const scenes = await b.scenes()
   for (const c of tree.chapters) {
@@ -142,7 +146,7 @@ function labelOf(ref: DocRef): string {
   const known = baseline?.docs.get(docKey(ref))?.label
   if (known) return known
   if (ref.kind === 'note') return `the note ${ref.id}`
-  return ref.kind === 'page' ? `the ${ref.name} page` : ref.kind === 'chapter' ? `the intent of ${ref.chapterId}` : `the ${ref.file} of ${ref.sceneId}`
+  return ref.kind === 'page' ? pageLabel(ref.name) : ref.kind === 'chapter' ? `the intent of ${ref.chapterId}` : `the ${ref.file} of ${ref.sceneId}`
 }
 
 const TRACKED: MarkRecord['kind'][] = ['suggested', 'unreviewed', 'updated']
@@ -235,6 +239,30 @@ export function logChanges(): Promise<void> {
   return comparing
 }
 
+/**
+ * Write a document as Claude, without the comparison taking the change for the
+ * author's: edits made before it are logged first, then `write` runs and the
+ * baseline takes its result, all in the comparison's queue so nothing runs
+ * between. The caller logs what Claude did in its own words.
+ */
+export function ownWrite<T>(ref: DocRef, write: () => Promise<{ text: string; result: T }>): Promise<T> {
+  const run = comparing
+    .then(compare)
+    .catch((err: unknown) => console.error('event log:', err))
+    .then(async () => {
+      const out = await write()
+      const doc = baseline?.docs.get(docKey(ref))
+      if (doc) doc.text = out.text
+      else baseline?.docs.set(docKey(ref), { ref, label: labelOf(ref), text: out.text })
+      return out.result
+    })
+  comparing = run.then(
+    () => undefined,
+    () => undefined
+  )
+  return run
+}
+
 /** Log an action, after the edits that came before it. */
 export async function logAction(who: LogEvent['who'], text: string, opts: { kind?: EventKind; via?: 'planner' } = {}): Promise<void> {
   await logChanges()
@@ -273,6 +301,8 @@ async function compare(): Promise<void> {
       if (m.kind === 'suggested' && m.replacement !== undefined) {
         const taken = doc.text.includes(m.replacement.trim())
         logEvent('author', `The author ${taken ? 'accepted' : 'did not take'} a suggestion in ${doc.label}: “${quoteOf(m.replacement)}”${m.insert === 'after' ? '' : ` in place of “${quoteOf(m.anchor.quote)}”`}`, { kind: 'review' })
+      } else if (isNotebookFresh(m)) {
+        // The shade on a fresh notebook line goes once the author has seen it: nothing was accepted.
       } else if (doc.text.includes(m.anchor.quote.trim())) {
         // The shade went but the words stayed: accepted as written.
         kept.push(`- “${quoteOf(m.anchor.quote, 80)}”`)
@@ -295,7 +325,9 @@ async function compare(): Promise<void> {
     const shaded = [...current.values()].filter((m) => m.kind === 'unreviewed' || m.kind === 'updated')
     const tag = (p: string): string => {
       const m = shaded.find((x) => x.anchor.quote.includes(p) || p.includes(x.anchor.quote))
-      return m ? (m.kind === 'unreviewed' ? ' [Claude’s words, not reviewed yet]' : ' [changed by Claude since the author accepted it]') : ''
+      if (!m) return ''
+      if (isNotebookFresh(m)) return ' [a line Claude wrote in its notebook]'
+      return m.kind === 'unreviewed' ? ' [Claude’s words, not reviewed yet]' : ' [changed by Claude since the author accepted it]'
     }
     const changes = describeEdits(old?.text ?? '', doc.text, tag)
     if (changes.length) logEvent('author', `${old ? 'Changes in' : 'New document:'} ${doc.label}:\n${changes.join('\n')}`, { kind: 'edit' })

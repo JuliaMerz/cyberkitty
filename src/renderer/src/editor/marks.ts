@@ -10,7 +10,7 @@
 import { Annotation, Facet, StateEffect, StateField, type EditorState, type Transaction } from '@codemirror/state'
 import { Decoration, type DecorationSet, EditorView, hoverTooltip, type Tooltip, WidgetType } from '@codemirror/view'
 import { makeAnchor, paragraphs, type Resolved } from '@shared/anchors'
-import type { MarkKind, MarkRecord, SceneFile } from '@shared/types'
+import { isNotebookFresh, type MarkKind, type MarkRecord, type SceneFile } from '@shared/types'
 
 /** Annotates transactions made by Claude or by reloading from disk, which never review anything. */
 export const machineEdit = Annotation.define<'claude' | 'external'>()
@@ -271,6 +271,8 @@ export const markHover = hoverTooltip(
           return { dom, offset: { x: 6, y: -29 } }
         } else if (rec.kind === 'conflict') {
           if (rec.alertId && hooks.openAlert) button('Open the alert', ICONS.alert, 'alert', () => hooks.openAlert!(rec.alertId!))
+        } else if (isNotebookFresh(rec)) {
+          // A new line in Claude's notebook: the shade goes once seen, with nothing to accept.
         } else {
           button('Accept', ICONS.accept, 'accept', () => view.dispatch({ effects: removeMark.of(rec.id) }))
           if (isProse && hooks.alternatives) {

@@ -25,7 +25,7 @@ import { healMarks } from '@shared/anchors'
 import { firstHeading, humanize, slugify } from '@shared/notes'
 import { byName, keyBetween } from '@shared/order'
 import { STYLE_TEMPLATE } from '@shared/style'
-import { NOTE_EXT, NOTES_DIR, type BookTree, type ChapterRef, type DocContent, type DocRef, type MarkRecord, type NotePlace, type NoteRef, type PageName, type PartRef, type Placement, type SceneFile, type SceneRef, type Sidecar } from '@shared/types'
+import { isNotebookFresh, NOTE_EXT, NOTEBOOK_PAGE, NOTEBOOK_TEMPLATE, NOTES_DIR, type BookTree, type ChapterRef, type DocContent, type DocRef, type MarkRecord, type NotePlace, type NoteRef, type PageName, type PartRef, type Placement, type SceneFile, type SceneRef, type Sidecar } from '@shared/types'
 
 export const MANUSCRIPT = 'manuscript'
 export const META = '.cyberkitty'
@@ -112,7 +112,8 @@ export class Book {
       ['tropes.md', '# Tropes and subversions\n\n'],
       ['characters.md', '# Characters\n\n'],
       ['outline.md', '# Outline\n\n'],
-      ['bible.md', BIBLE_TEMPLATE]
+      ['bible.md', BIBLE_TEMPLATE],
+      [NOTEBOOK_PAGE, NOTEBOOK_TEMPLATE]
     ]
     for (const [name, text] of seed) {
       if (!(await exists(path.join(dir, name)))) await fs.writeFile(path.join(dir, name), text)
@@ -318,7 +319,8 @@ export class Book {
       manuscriptNotes: notes.filter((n) => n.folder === MANUSCRIPT).map(noteRef),
       order: (await this.orderIn(MANUSCRIPT, notes, folders)).map((x) => x.id),
       openAlerts: 0,
-      divergedOutline: 0
+      divergedOutline: 0,
+      notebookFresh: (await this.readDoc({ kind: 'page', name: NOTEBOOK_PAGE })).marks.filter(isNotebookFresh).length
     }
   }
 

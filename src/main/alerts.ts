@@ -39,6 +39,8 @@ export async function fileAlert(args: {
   bibleId?: string
 }): Promise<Alert | null> {
   const b = requireBook()
+  // Claude's notebook is working notes, not the book: never one side of an alert.
+  if (args.sides.some((s) => s.ref.kind === 'page' && s.ref.name === 'notebook.md')) return null
   const sides: AlertSide[] = []
   for (const s of args.sides) {
     const text = (await b.readDoc(s.ref)).text ?? ''

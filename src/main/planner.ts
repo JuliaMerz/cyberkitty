@@ -13,6 +13,7 @@ import { linkFor } from '@shared/links'
 import type { BibleType, ChatEntry, DocRef, MarkRecord, PageName, PassageRef, Place, SceneFile, WebSource } from '@shared/types'
 import { agentTurn, describeError, isAbort, isBadRequest, isWebDisabled, webTools, type SystemBlocks, type WebUse } from './gateway'
 import { foldChat, pendingChat, searchChat } from './chatmemory'
+import { editNotebook, NOTEBOOK_REF } from './notebook'
 import { reviewStateText } from './context'
 import { closeBatch, eventsSince, lastSeq, logEvent, renderBatches } from './eventlog'
 import { bookContextFor, COLD_MS } from './snapshot'
@@ -27,7 +28,7 @@ import { addTodo, fileAlert } from './alerts'
 import { proposeChange } from './changes'
 import { drawDiagram } from './diagrams'
 
-const PAGES: PageName[] = ['book.md', 'summary.md', 'theme.md', 'tropes.md', 'characters.md', 'outline.md', 'style.md', 'bible.md']
+const PAGES: PageName[] = ['book.md', 'summary.md', 'theme.md', 'tropes.md', 'characters.md', 'outline.md', 'style.md', 'bible.md', 'notebook.md']
 
 export const PLANNER_INSTRUCTIONS = `You are the planner, in the chat.
 
@@ -39,6 +40,7 @@ What you have:
 How the division of work is set up:
 - Planning text (direction pages, the outline, chapter intents, scene notes, the style page, bible.md, the author's notes) can take your own words directly, through suggest_edit and suggest_insert. start_note starts a new note in the Notes section, for something the author asks to keep. create_chapter and create_scene make new chapters and scenes, with planning text of yours in them if you give it.
 - Prose for the book goes through the writer, which carries the author's style page and their past corrections. You give it a brief with rewrite_prose or draft_prose: what the passage must do, the beats, the facts that matter, pinned lines, what to avoid. The one other way prose reaches the page is the author's own: prose they pasted into the chat can go into a new scene word for word with create_scene's prose_from_chat.
+- Your notebook (notebook.md) is yours: write_notebook writes there directly, and every Claude working on this book reads it. The guide says how it works.
 - Web search and web fetch, when you have them, run inside your reply; the author sees each search as a line in the chat and the pages you used listed under your reply.
 - Authors differ in how much they want Claude to lead. Some want proposals on every page; some want a quiet second reader. Read what this author asks for and how they respond to what you offer, and follow their lead.
 
@@ -178,6 +180,30 @@ export const TOOLS: BetaToolUnion[] = [
     input_schema: { type: 'object', properties: { query: { type: 'string', description: 'Words to look for.' } }, required: ['query'] }
   },
   {
+    name: 'write_notebook',
+    description:
+      'Write in your notebook (notebook.md, “Claude’s notebook” in the rail): add an entry under a heading, rewrite one of your lines, or remove one. Your own lines change at once, shaded for the author until they have looked; a line the author wrote or changed takes your change as a suggestion instead. Several edits go in as one write.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        edits: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              op: { type: 'string', enum: ['add', 'rewrite', 'remove'] },
+              heading: { type: 'string', description: 'For add: the heading to put the entry under, as it reads on the page. A heading that is not there yet is added at the end.' },
+              line: { type: 'string', description: 'For rewrite and remove: the line as it reads in the notebook now.' },
+              text: { type: 'string', description: 'For add and rewrite: the entry, one line. It becomes a bullet unless it is one already.' }
+            },
+            required: ['op']
+          }
+        }
+      },
+      required: ['edits']
+    }
+  },
+  {
     name: 'add_bible_idea',
     description: 'Propose a fact the story could have that the text does not say yet. It appears in the bible as unreviewed until the author keeps or dismisses it.',
     input_schema: {
@@ -223,7 +249,8 @@ export const TOOLS: BetaToolUnion[] = [
   }
 ]
 
-type ToolOut = { text: string; activity?: string }
+/** A tool's result; `logged` when the tool wrote its own event (the notebook does, in full). */
+type ToolOut = { text: string; activity?: string; logged?: boolean }
 
 /** One planner tool call. Exported for tests. */
 export async function runTool(name: string, raw: unknown, chatId: string, signal: AbortSignal): Promise<ToolOut> {
@@ -324,6 +351,16 @@ export async function runTool(name: string, raw: unknown, chatId: string, signal
       const p = z.object({ query: z.string() }).parse(input)
       return { text: await searchChat(p.query) }
     }
+    case 'write_notebook': {
+      const edit = z.discriminatedUnion('op', [
+        z.object({ op: z.literal('add'), heading: z.string().default('What I am holding'), text: z.string() }),
+        z.object({ op: z.literal('rewrite'), line: z.string(), text: z.string() }),
+        z.object({ op: z.literal('remove'), line: z.string() })
+      ])
+      const p = z.object({ edits: z.array(edit).min(1) }).parse(input)
+      const out = await editNotebook(p.edits, { source: 'chat', chatId })
+      return { text: `${out.report.join('\n')}\nLink: ${linkFor(NOTEBOOK_REF)}`, activity: out.activity || undefined, logged: true }
+    }
     case 'add_bible_idea': {
       const p = z.object({ type: z.enum(['character', 'event', 'movement', 'place', 'world']), subject: z.string(), text: z.string(), why: z.string() }).parse(input)
       const e = await addIdea(p.type as BibleType, p.subject, p.text, p.why, chatId)
@@ -334,6 +371,7 @@ export async function runTool(name: string, raw: unknown, chatId: string, signal
         .object({ kind: z.enum(['continuity', 'timeline', 'direction', 'thread']), title: z.string(), explanation: z.string(), fix: z.string().optional(), sides: z.array(z.object({ doc: zDoc, quote: z.string() })) })
         .parse(input)
       const sides = p.sides.map((s) => ({ ref: toRef(s.doc), quote: s.quote }))
+      if (sides.some((s) => s.ref.kind === 'page' && s.ref.name === 'notebook.md')) throw new Error('Alerts are for the book itself. Your notebook is working notes, not part of the book, so it cannot be one side of an alert.')
       if (sides.some((s) => s.ref.kind === 'note')) throw new Error('Alerts are for the book itself. A note is the author’s scratch work and is allowed to be wrong or to disagree with the book, so it cannot be one side of an alert; mention it in the chat instead.')
       const a = await fileAlert({ kind: p.kind, title: p.title, explanation: p.explanation, fix: p.fix, sides })
       return a ? { text: `Filed. Link: ${linkFor({ kind: 'alert', id: a.id })}`, activity: `filed an alert: ${p.title}` } : { text: 'Not filed: the quotes were not found in the text, or the author dismissed this exact pair before.' }
@@ -639,7 +677,7 @@ async function turn(text: string, place: Place, passages: PassageRef[]): Promise
         try {
           const out = await runTool(u.name, u.input, replyId, ctrl.signal)
           results.push({ type: 'tool_result', tool_use_id: u.id, content: out.text })
-          if (out.activity) logEvent('planner', `The planner: ${out.activity}`, { via: 'planner' })
+          if (out.activity && !out.logged) logEvent('planner', `The planner: ${out.activity}`, { via: 'planner' })
           if (out.activity) await activity(out.activity)
         } catch (err) {
           if (isAbort(err)) throw err

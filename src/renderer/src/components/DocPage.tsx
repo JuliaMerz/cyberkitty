@@ -1,8 +1,9 @@
 // A book page in one editor: the direction pages (summary, theme, tropes,
-// characters, outline), the style page, and the planned bible.
+// characters, outline), the style page, the planned bible, and Claude's
+// notebook (whose fresh lines stay shaded until the author leaves the page).
 
 import { useEffect, useState } from 'react'
-import { DIRECTION_PAGES, type Alert, type DocRef, type PageName } from '@shared/types'
+import { DIRECTION_PAGES, isNotebookFresh, NOTEBOOK_PAGE, NOTEBOOK_TITLE, type Alert, type DocRef, type PageName } from '@shared/types'
 import { useApp } from '../appContext'
 import { DocEditor } from './DocEditor'
 import { KeyBar, stepTo, useCounts } from './KeyBar'
@@ -20,7 +21,13 @@ const PLACEHOLDERS: Partial<Record<PageName, string>> = {
 export function DocPage({ name, reveal, extra }: { name: PageName; reveal?: { quote: string; n: number } | null; extra?: React.ReactNode }): React.JSX.Element {
   const app = useApp()
   const meta = DIRECTION_PAGES.find((p) => p.name === name)
-  const title = meta?.title ?? (name === 'bible.md' ? 'Planned bible' : name.replace('.md', ''))
+  const notebook = name === NOTEBOOK_PAGE
+  const title = meta?.title ?? (name === 'bible.md' ? 'Planned bible' : notebook ? NOTEBOOK_TITLE : name.replace('.md', ''))
+  const hint =
+    meta?.hint ??
+    (notebook
+      ? 'Claude’s own working notes: how you work together, what you decided and why, open questions, and what it is holding. Claude writes here directly, and new lines stay shaded until you have looked. Edit anything: your changes stick, and every Claude reads this page.'
+      : undefined)
   const ref: DocRef = { kind: 'page', name }
   const [tick, setTick] = useState(0)
   const counts = useCounts([ref], tick)
@@ -39,7 +46,7 @@ export function DocPage({ name, reveal, extra }: { name: PageName; reveal?: { qu
     <main className="page">
       <header className="page-header">
         <div className="crumbs">
-          <span className="crumb-parent">{name === 'bible.md' ? 'Book' : 'Direction'}</span>
+          <span className="crumb-parent">{name === 'bible.md' ? 'Book' : notebook ? 'Notes' : 'Direction'}</span>
           <span className="crumb-sep">/</span>
           <span className="crumb-current">{title}</span>
         </div>
@@ -53,7 +60,7 @@ export function DocPage({ name, reveal, extra }: { name: PageName; reveal?: { qu
           <span className="mono muted">{name}</span>
         </div>
       </header>
-      {meta?.hint && <div className="page-hint">{meta.hint}</div>}
+      {hint && <div className="page-hint">{hint}</div>}
       {name === 'style.md' && samples.length > 0 && (
         <div className="notice notice-info">
           <span>
@@ -72,6 +79,7 @@ export function DocPage({ name, reveal, extra }: { name: PageName; reveal?: { qu
           placeholder={PLACEHOLDERS[name]}
           place={{ label: title, page: 'page', pageName: name }}
           reveal={reveal}
+          clearOnLeave={notebook ? isNotebookFresh : undefined}
           onUpdate={(u) => (u.docChanged || u.transactions.some((t) => t.effects.length)) && setTick((t) => t + 1)}
           onView={() => setTick((t) => t + 1)}
         />

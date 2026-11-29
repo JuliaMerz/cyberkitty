@@ -4,12 +4,18 @@
 // grows past FOLD_AT, its oldest turns are folded into the summary in the
 // background, so a later session can still be told about them. Nothing is
 // thrown away: chat.json keeps every turn, log.jsonl every event, and the
-// planner's search_chat tool searches both.
+// planner's search_chat tool searches both. The call that folds turns in
+// also sees Claude's notebook, and can keep what matters from those turns
+// there before they leave the word-for-word conversation; a book whose
+// conversation came before the notebook gets it filled once from the chat.
 
 import { promises as fs } from 'node:fs'
+import path from 'node:path'
 import { CYBERKITTY_BRIEFING } from '@shared/briefing'
+import { linkFor } from '@shared/links'
 import type { ChatEntry } from '@shared/types'
-import { streamText } from './gateway'
+import { canCall, structured } from './gateway'
+import { editNotebook, NOTEBOOK_REF, postActivity, readNotebook, readNotebookState, writeNotebookState, type NotebookEdit } from './notebook'
 import { META } from './project'
 import { loadSettings } from './settings'
 import { requireBook, state } from './state'
@@ -102,13 +108,23 @@ export async function chatText(): Promise<string> {
   return parts.length ? parts.join('\n') : '<chat>(no conversation yet)</chat>'
 }
 
+const ENTRIES = {
+  type: 'array',
+  items: { type: 'object', properties: { heading: { type: 'string' }, text: { type: 'string' } }, required: ['heading', 'text'], additionalProperties: false }
+}
+const FOLD_SCHEMA = { type: 'object', properties: { summary: { type: 'string' }, notebook: ENTRIES }, required: ['summary', 'notebook'], additionalProperties: false }
+const FILL_SCHEMA = { type: 'object', properties: { entries: ENTRIES }, required: ['entries'], additionalProperties: false }
+
 let folding: Promise<void> | null = null
 
 /** Fold the oldest word-for-word turns into the summary once they pass FOLD_AT. Runs in the background after a planner turn. */
 export function foldChat(): Promise<void> {
-  folding ??= fold().finally(() => {
-    folding = null
-  })
+  // A failed fold (no key, the cap, a refusal) waits for the next turn; the turns stay word for word meanwhile.
+  folding ??= fold()
+    .catch((err: unknown) => console.error('fold:', err))
+    .finally(() => {
+      folding = null
+    })
   return folding
 }
 
@@ -127,30 +143,43 @@ async function fold(): Promise<void> {
   }
   if (!chunk.length) return
   const lane = { ...(await loadSettings()).lanes.planner, effort: 'low' as const }
-  const res = await streamText({
+  const res = await structured<{ summary?: string; notebook?: Array<{ heading: string; text: string }> }>({
     lane,
     background: true,
     maxTokens: 8000,
+    fakeKey: 'fold',
+    schema: FOLD_SCHEMA,
     system: [
       { type: 'text', text: CYBERKITTY_BRIEFING },
       {
         type: 'text',
-        text: `You keep the running summary of the conversation between the author and the planner, the Claude they talk to in the chat. A new planner session starts from a book snapshot, and the snapshot carries this summary in place of the older turns, then the newer turns word for word. The turns themselves stay on disk, and the planner's search_chat tool finds any of them by words they contain, so the summary is what the planner knows without searching. It has the current book in front of it, so the summary need not repeat what the pages say; what it cannot get from the pages is how the two of you got there: what the author asked for and decided and why, how they reacted to what Claude offered, what they like and dislike in the collaboration, questions still open, things Claude said it would do. Keep dates, the places things were said (the page labels in parentheses), and ck: links as they appear, so the planner can point back. Reply with the new summary only, as plain text or Markdown.`
+        text: `You keep the running summary of the conversation between the author and the planner, the Claude they talk to in the chat. A new planner session starts from a book snapshot, and the snapshot carries this summary in place of the older turns, then the newer turns word for word. The turns themselves stay on disk, and the planner's search_chat tool finds any of them by words they contain, so the summary is what the planner knows without searching. It has the current book in front of it, so the summary need not repeat what the pages say; what it cannot get from the pages is how the two of you got there: what the author asked for and decided and why, how they reacted to what Claude offered, what they like and dislike in the collaboration, questions still open, things Claude said it would do. Keep dates, the places things were said (the page labels in parentheses), and ck: links as they appear, so the planner can point back.
+
+This is also the last time these turns are read in full, and Claude's notebook is below as it stands. Anything from them that belongs in the notebook and is not there yet can go in as notebook entries, each one line under a heading of the notebook (or a new heading). They are written into the notebook as Claude's lines, shaded for the author until seen, shown in the chat and logged. Give none when nothing needs keeping.
+
+Reply with the new summary in "summary" (plain text or Markdown), and the entries in "notebook".`
       }
     ],
     user: [
+      `<claude_notebook>\n${(await readNotebook()).trim() || '(empty)'}\n</claude_notebook>`,
       summary ? `<summary_so_far entries="${summary.count}" from="${day(summary.from)}" to="${day(summary.to)}">\n${summary.text.trim()}\n</summary_so_far>` : '<summary_so_far>(none yet: these are the first turns)</summary_so_far>',
       `<turns_to_fold_in>\n${render(chunk).join('\n')}\n</turns_to_fold_in>`,
-      'Write the summary that replaces both: the summary so far with these turns folded in.'
+      'Write the summary that replaces both: the summary so far with these turns folded in. Then any notebook entries.'
     ].join('\n\n')
   })
-  if (res.refused || !res.text.trim() || state.book !== book) return
+  if (!res.summary?.trim() || state.book !== book) return
+  // The notebook first, while the turns are still word for word.
+  const edits: NotebookEdit[] = (res.notebook ?? []).filter((e) => e.text?.trim()).map((e) => ({ op: 'add', heading: e.heading, text: e.text }))
+  if (edits.length) {
+    const out = await editNotebook(edits, { source: 'fold' })
+    if (out.activity) await postActivity(`${out.activity} (kept from older turns before they folded into the summary)`)
+  }
   const next: ChatSummary = {
     through: chunk[chunk.length - 1].id,
     count: (summary?.count ?? 0) + chunk.length,
     from: summary?.from ?? chunk[0].at,
     to: chunk[chunk.length - 1].at,
-    text: res.text.trim()
+    text: res.summary.trim()
   }
   await book.writeJson(SUMMARY_FILE, next)
 }
@@ -217,5 +246,78 @@ export async function healChat(): Promise<void> {
   if (!all.some((e) => e.streaming)) return
   await chatStore.update((cur) =>
     cur.map((e) => (e.streaming ? { ...e, streaming: false, error: !e.text.trim(), text: e.text.trim() ? `${e.text.trimEnd()} …` : 'CyberKitty closed before this reply finished.' } : e))
+  )
+}
+
+/** The last events of the book's log, every session, as their texts: chat turns left out (the conversation has them). */
+async function recentLog(maxChars = 60_000): Promise<string> {
+  let raw = ''
+  try {
+    raw = await fs.readFile(path.join(requireBook().root, META, 'log.jsonl'), 'utf8')
+  } catch {
+    return ''
+  }
+  const texts = raw
+    .split('\n')
+    .filter(Boolean)
+    .flatMap((l) => {
+      try {
+        const e = JSON.parse(l) as { kind?: string; text?: string }
+        return e.kind === 'chat' || e.kind === 'reply' || !e.text ? [] : [e.text]
+      } catch {
+        return []
+      }
+    })
+  const out: string[] = []
+  let size = 0
+  for (const t of texts.reverse()) {
+    if (size + t.length > maxChars) break
+    out.unshift(t)
+    size += t.length
+  }
+  return out.join('\n')
+}
+
+/**
+ * A book whose conversation came before the notebook gets the notebook filled
+ * once, from the saved chat and the event log, and the chat says so. Tried on
+ * each open until it has run (no key, the cap reached, or a failure wait for
+ * the next open).
+ */
+export async function fillNotebook(): Promise<void> {
+  const book = requireBook()
+  const st = await readNotebookState()
+  if (st.filled) return
+  const chat = settled(await chatStore.read())
+  if (!chat.some((e) => e.role === 'author')) {
+    await writeNotebookState({ ...st, filled: true })
+    return
+  }
+  if (!(await canCall())) return
+  const lane = { ...(await loadSettings()).lanes.planner, effort: 'low' as const }
+  const res = await structured<{ entries?: Array<{ heading: string; text: string }> }>({
+    lane,
+    background: true,
+    maxTokens: 8000,
+    fakeKey: 'notebook-fill',
+    schema: FILL_SCHEMA,
+    system: [
+      { type: 'text', text: CYBERKITTY_BRIEFING },
+      {
+        type: 'text',
+        text: `You are starting Claude's notebook for a book whose conversation began before the notebook existed. The conversation so far and the book's recent events are below. Give the entries the notebook would hold now had it been kept from the start: each one line, under a heading of the notebook (How we work; Decisions, and why; Open questions; What I am holding) or a heading of your own. A decision's line carries its date, its reason, and a ck: link to where it was settled when the conversation has one. They are written into the notebook as Claude's lines, shaded for the author until seen, and the chat tells the author the notebook was started. Every Claude reads the notebook on every call, so it is kept to a page or two. Reply with the entries in "entries"; none if the conversation holds nothing to keep.`
+      }
+    ],
+    user: [`<claude_notebook>\n${(await readNotebook()).trim()}\n</claude_notebook>`, `<conversation_so_far>\n${await chatText()}\n</conversation_so_far>`, `<recent_events>\n${(await recentLog()) || '(none)'}\n</recent_events>`].join('\n\n')
+  })
+  if (state.book !== book) return
+  const edits: NotebookEdit[] = (res.entries ?? []).filter((e) => e.text?.trim()).map((e) => ({ op: 'add', heading: e.heading, text: e.text }))
+  const out = edits.length ? await editNotebook(edits, { source: 'fill' }) : null
+  await writeNotebookState({ ...(await readNotebookState()), filled: true })
+  const link = `[Claude’s notebook](${linkFor(NOTEBOOK_REF)})`
+  await postActivity(
+    out?.changed
+      ? `started its notebook from your conversation so far, with ${out.changed} ${out.changed === 1 ? 'entry' : 'entries'}: ${link}. Edit anything there; your changes stick.`
+      : `read your conversation so far to start its notebook and found nothing to keep yet: ${link}`
   )
 }

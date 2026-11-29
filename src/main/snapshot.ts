@@ -21,6 +21,7 @@ import { chatText } from './chatmemory'
 import { bibleLine, openAlertsText, reviewStateText } from './context'
 import { closeBatch, eventsSince, lastSeq, recentActions, renderBatches } from './eventlog'
 import { stripHeading } from './project'
+import { authorsLines, readNotebookState } from './notebook'
 import { requireBook, state } from './state'
 import { bibleStore, summaryStore } from './stores'
 
@@ -53,6 +54,8 @@ interface Rendered {
   style?: Unit
   pages: Unit[]
   planned: Unit
+  /** Claude's notebook: every role reads it. */
+  notebook: Unit
   bible: Unit[]
   /** The Notes section. */
   notes: Unit[]
@@ -116,6 +119,22 @@ async function render(mode: SnapshotMode, upTo: number): Promise<Rendered> {
     pages.push({ key: `page:${name}`, label: name, text: `<page name="${name}">\n${text || '(empty)'}\n${marks ? `${marks}\n` : ''}</page>` })
   }
   const planned = [(await b.readPage('bible.md')).trim(), await review({ kind: 'page', name: 'bible.md' })].filter(Boolean).join('\n')
+  // The notebook in every mode, the scan's too: what was decided on purpose, and how this author works.
+  const notebookText = await b.readPage('notebook.md')
+  const authors = authorsLines(notebookText, await readNotebookState())
+  const waiting = mode.history ? reviewStateText((await b.readDoc({ kind: 'page', name: 'notebook.md' })).marks.filter((m) => m.kind === 'suggested')) : ''
+  const notebook: Unit = {
+    key: 'page:notebook.md',
+    label: 'notebook.md',
+    text: [
+      '<claude_notebook file="notebook.md">',
+      'Claude’s working notes for this book, kept by Claude in its notebook. The author can read and edit all of it; lines they wrote or changed are their corrections.',
+      stripHeading(notebookText).trim() || '(empty)',
+      ...(authors.length ? ['<authors_lines>', ...authors, '</authors_lines>'] : []),
+      ...(waiting ? [waiting] : []),
+      '</claude_notebook>'
+    ].join('\n')
+  }
   const style = mode.style ? [filledStyle(await b.readPage('style.md')), await review({ kind: 'page', name: 'style.md' })].filter(Boolean).join('\n') : ''
   const bible = (await bibleStore.read())
     .filter((e) => e.source.kind !== 'idea' || e.source.status !== 'dismissed')
@@ -179,6 +198,7 @@ async function render(mode: SnapshotMode, upTo: number): Promise<Rendered> {
     style: mode.style ? { key: 'page:style.md', label: 'style.md', text: `<style_page>\n${style || '(not filled in yet: the page still holds only the instructions a new book starts with)'}\n</style_page>` } : undefined,
     pages,
     planned: { key: 'page:bible.md', label: 'bible.md', text: `<page name="bible.md">\n${planned || '(none)'}\n</page>` },
+    notebook,
     bible,
     notes,
     notesFirst,
@@ -188,7 +208,7 @@ async function render(mode: SnapshotMode, upTo: number): Promise<Rendered> {
 }
 
 function unitsOf(r: Rendered): Map<string, Unit> {
-  const all = [...(r.style ? [r.style] : []), ...r.pages, r.planned, ...r.bible, ...r.notes, ...r.notesFirst, ...r.chapters.flatMap((c) => [c.intent, ...c.scenes, ...c.notesAfter])]
+  const all = [...(r.style ? [r.style] : []), ...r.pages, r.notebook, r.planned, ...r.bible, ...r.notes, ...r.notesFirst, ...r.chapters.flatMap((c) => [c.intent, ...c.scenes, ...c.notesAfter])]
   return new Map(all.map((u) => [u.key, u]))
 }
 
@@ -196,6 +216,7 @@ function assemble(r: Rendered): string {
   const out = ['<book_snapshot>']
   if (r.style) out.push(r.style.text)
   out.push('<direction>', ...r.pages.map((p) => p.text), '</direction>')
+  out.push(r.notebook.text)
   out.push('<bible>', r.planned.text, '<entries>', r.bible.map((e) => e.text).join('\n') || '(none yet)', '</entries>', '</bible>')
   if (r.notes.length) out.push('<notes_section>', ...r.notes.map((n) => n.text), '</notes_section>')
   out.push(`<manuscript title="${esc(r.title)}">`)

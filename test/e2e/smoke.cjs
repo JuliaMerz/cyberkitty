@@ -334,6 +334,33 @@ const shots = process.env.SHOTS || fs.mkdtempSync(path.join(os.tmpdir(), 'ck-sho
   const withSources = savedChat.filter((e) => e.sources && e.sources.length)
   assert.equal(withSources.at(-1)?.sources[0].url, 'https://example.com/ferry-timetables', 'the sources are kept with the reply')
 
+  // Claude's notebook: first in the Notes group. Asked to remember something, Claude writes it there
+  // directly; the rail shows a dot, the line is shaded updated until seen, and leaving the page clears it.
+  assert.equal(fs.readFileSync(path.join(book, 'notebook.md'), 'utf8').split('\n')[0], '# Claude’s notebook')
+  assert.equal(await win.locator('.rail-notes .rail-row').first().textContent(), 'Claude’s notebook')
+  await win.fill('.chat-compose textarea', 'Please remember that I like short replies in the chat.')
+  await win.keyboard.press('Enter')
+  await win.waitForSelector('.chat-activity:has-text("wrote in its notebook")', { timeout: 10000 })
+  await win.waitForSelector('.chat-entry.claude:has-text("my notebook")', { timeout: 10000 })
+  assert.match(fs.readFileSync(path.join(book, 'notebook.md'), 'utf8'), /## How we work\n\n- I like short replies in the chat\.\n/)
+  await win.waitForSelector('.rail-notebook .rail-dot')
+  await win.locator('.chat-activity .ck-link').first().click()
+  await win.waitForSelector('.crumb-current:has-text("Claude’s notebook")')
+  await win.waitForSelector('.single-pane .cm-content .ck-updated:has-text("I like short replies")')
+  await win.keyboard.press('Control+End')
+  await win.waitForTimeout(200)
+  await win.screenshot({ path: path.join(shots, '18-notebook.png') })
+  // The author's own line, typed on the page, is theirs.
+  await win.locator('.single-pane .cm-content').click()
+  await win.keyboard.press('Control+End')
+  await win.keyboard.press('Enter')
+  await win.keyboard.type('- Never suggest a prologue.')
+  await waitFor(() => fs.readFileSync(path.join(book, 'notebook.md'), 'utf8').includes('Never suggest a prologue.'), 'the author’s line is saved')
+  await win.click('.rail-row:has-text("Timeline")')
+  await win.waitForSelector('.rail-notebook .rail-dot', { state: 'detached' })
+  const nbSidecar = JSON.parse(fs.readFileSync(path.join(book, '.cyberkitty/docs/notebook.md.json'), 'utf8'))
+  assert.equal(nbSidecar.marks.filter((m) => m.kind === 'updated').length, 0, 'seen: the shade is gone')
+
   // The key: saved through Settings. Whether it stays is checked after a restart, below.
   await win.click('.rail-foot .rail-row:has-text("Settings")')
   await win.fill('input[aria-label="Anthropic API key"]', 'sk-ant-e2e-test-key-WXYZ')
@@ -342,7 +369,7 @@ const shots = process.env.SHOTS || fs.mkdtempSync(path.join(os.tmpdir(), 'ck-sho
   const keyLine = await win.locator('[data-testid="key-status"]').textContent()
   const keychain = keyLine.includes('is saved on this computer')
   assert.ok(keychain || keyLine.includes('until CyberKitty closes'), `key status: ${keyLine}`)
-  await win.screenshot({ path: path.join(shots, '18-key-saved.png') })
+  await win.screenshot({ path: path.join(shots, '19-key-saved.png') })
   // Export: the manuscript, the notes and the bible, each as one Markdown file.
   await menuClick('Manuscript…')
   await menuClick('Notes and Planning…')
@@ -401,7 +428,7 @@ const shots = process.env.SHOTS || fs.mkdtempSync(path.join(os.tmpdir(), 'ck-sho
   const keyAfter = await win2.locator('[data-testid="key-status"]').textContent()
   if (keychain) assert.match(keyAfter, /A key ending in …WXYZ is saved on this computer/)
   else assert.match(keyAfter, /No key yet/)
-  await win2.screenshot({ path: path.join(shots, '19-key-after-restart.png') })
+  await win2.screenshot({ path: path.join(shots, '20-key-after-restart.png') })
   await el2.close()
   console.log(keychain ? 'the key was kept across a restart' : 'no keychain on this machine: the key was kept for the session only, and said so')
   console.log(`e2e ok · screenshots in ${shots}`)
