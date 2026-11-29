@@ -20,7 +20,7 @@ export function bibleLine(e: BibleEntry): string {
       ? ` (from ${e.source.sceneId}: “${e.source.quote}”)`
       : e.source.kind === 'planned'
         ? ' (planned)'
-        : ` (Claude's idea, ${e.source.status})`
+        : e.source.status === 'kept' ? ' (kept by the author)' : ' (waiting for the author to keep or dismiss)'
   return `- id=${e.id} ${e.type} · ${e.subject}${when}${move}: ${e.text}${src}`
 }
 
