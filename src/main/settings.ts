@@ -6,7 +6,7 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { app, safeStorage } from 'electron'
 import { DEFAULT_SETTINGS } from '@shared/defaults'
-import type { Settings, SpendSummary } from '@shared/types'
+import type { KeyStatus, Settings, SpendSummary } from '@shared/types'
 
 const dir = (): string => app.getPath('userData')
 
@@ -38,31 +38,83 @@ export async function saveSettings(patch: Partial<Settings>): Promise<Settings> 
 
 const keyFile = (): string => path.join(dir(), 'anthropic-key.bin')
 
-export async function setApiKey(key: string): Promise<void> {
+/** Why the saved key could not be read, when it could not; cleared once a key is read or saved. */
+let keyProblem: string | null = null
+let loaded = false
+
+async function encryption(): Promise<boolean> {
+  try {
+    return await safeStorage.isAsyncEncryptionAvailable()
+  } catch {
+    return false
+  }
+}
+
+export async function setApiKey(key: string): Promise<KeyStatus> {
   const trimmed = key.trim()
   sessionKey = trimmed || null
+  keyProblem = null
+  loaded = true
   if (!trimmed) {
     await fs.rm(keyFile(), { force: true })
-    return
+    return keyStatus()
   }
   // Without a keychain the key is kept for this session only, never in plain text.
-  if (safeStorage.isEncryptionAvailable()) {
-    await fs.mkdir(dir(), { recursive: true })
-    await fs.writeFile(keyFile(), safeStorage.encryptString(trimmed))
+  if (!(await encryption())) return keyStatus()
+  await fs.mkdir(dir(), { recursive: true })
+  const sealed = await safeStorage.encryptStringAsync(trimmed)
+  await fs.writeFile(keyFile(), sealed)
+  // Read it back as the next start will, so a key that will not survive a restart is caught now.
+  try {
+    const back = await safeStorage.decryptStringAsync(await fs.readFile(keyFile()))
+    if (back.result !== trimmed) keyProblem = 'The saved copy did not read back the same, so it may not survive a restart.'
+  } catch (err) {
+    keyProblem = `The saved copy could not be read back (${err instanceof Error ? err.message : String(err)}), so it may not survive a restart.`
+  }
+  return keyStatus()
+}
+
+async function loadKey(): Promise<void> {
+  if (loaded) return
+  loaded = true
+  let sealed: Buffer
+  try {
+    sealed = await fs.readFile(keyFile())
+  } catch {
+    return // no saved key
+  }
+  if (!(await encryption())) {
+    keyProblem = 'A key is saved, but this computer’s keychain is not available to CyberKitty right now, so it cannot be read.'
+    loaded = false // try again next time: the keychain may come up later
+    return
+  }
+  try {
+    const r = await safeStorage.decryptStringAsync(sealed)
+    sessionKey = r.result || null
+    // The keychain changed its key since: store it again under the new one.
+    if (r.shouldReEncrypt && r.result) await fs.writeFile(keyFile(), await safeStorage.encryptStringAsync(r.result))
+  } catch (err) {
+    keyProblem = `The saved key could not be read (${err instanceof Error ? err.message : String(err)}). Paste it again.`
   }
 }
 
 export async function getApiKey(): Promise<string | null> {
   if (sessionKey) return sessionKey
-  try {
-    if (safeStorage.isEncryptionAvailable()) {
-      sessionKey = safeStorage.decryptString(await fs.readFile(keyFile()))
-      return sessionKey
-    }
-  } catch {
-    // no stored key
-  }
-  return process.env.ANTHROPIC_API_KEY || null
+  await loadKey()
+  return sessionKey ?? (process.env.ANTHROPIC_API_KEY || null)
+}
+
+/** Where the key in use comes from, for Settings. Never the key itself: only its last four characters. */
+export async function keyStatus(): Promise<KeyStatus> {
+  await loadKey()
+  const tail = (k: string): string => k.slice(-4)
+  const saved = await fs
+    .access(keyFile())
+    .then(() => true)
+    .catch(() => false)
+  if (sessionKey) return { source: saved ? 'saved' : 'session', last4: tail(sessionKey), ...(keyProblem ? { problem: keyProblem } : {}) }
+  if (process.env.ANTHROPIC_API_KEY) return { source: 'env', last4: tail(process.env.ANTHROPIC_API_KEY), ...(keyProblem ? { problem: keyProblem } : {}) }
+  return { source: 'none', ...(keyProblem ? { problem: keyProblem } : {}) }
 }
 
 // Spend, per day, across books. The meter is for the author, who pays.

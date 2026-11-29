@@ -10,9 +10,10 @@ import { z } from 'zod'
 import { makeAnchor, paragraphs } from '@shared/anchors'
 import { CYBERKITTY_BRIEFING } from '@shared/briefing'
 import { linkFor } from '@shared/links'
-import type { BibleType, ChatEntry, DocRef, MarkRecord, PageName, PassageRef, Place, SceneFile } from '@shared/types'
-import { agentTurn, describeError, isAbort, isBadRequest, type SystemBlocks } from './gateway'
-import { pendingChat, reviewStateText } from './context'
+import type { BibleType, ChatEntry, DocRef, MarkRecord, PageName, PassageRef, Place, SceneFile, WebSource } from '@shared/types'
+import { agentTurn, describeError, isAbort, isBadRequest, isWebDisabled, webTools, type SystemBlocks, type WebUse } from './gateway'
+import { foldChat, pendingChat, searchChat } from './chatmemory'
+import { reviewStateText } from './context'
 import { closeBatch, eventsSince, lastSeq, logEvent, renderBatches } from './eventlog'
 import { bookContextFor, COLD_MS } from './snapshot'
 import { loadSettings } from './settings'
@@ -36,8 +37,9 @@ What you have:
 - Your tools act on the page as described in the guide above. Quote text exactly as it appears when a tool needs a quote; tool results hand back ck: links to what you made, which you can put in your reply.
 
 How the division of work is set up:
-- Planning text (direction pages, the outline, chapter intents, scene notes, the style page, bible.md, the author's notes) can take your own words directly, through suggest_edit and suggest_insert. start_note starts a new note in the Notes section, for something the author asks to keep.
-- Prose for the book goes through the writer, which carries the author's style page and their past corrections. You give it a brief with rewrite_prose or draft_prose: what the passage must do, the beats, the facts that matter, pinned lines, what to avoid. The prose tools are the only way to put prose on the page.
+- Planning text (direction pages, the outline, chapter intents, scene notes, the style page, bible.md, the author's notes) can take your own words directly, through suggest_edit and suggest_insert. start_note starts a new note in the Notes section, for something the author asks to keep. create_chapter and create_scene make new chapters and scenes, with planning text of yours in them if you give it.
+- Prose for the book goes through the writer, which carries the author's style page and their past corrections. You give it a brief with rewrite_prose or draft_prose: what the passage must do, the beats, the facts that matter, pinned lines, what to avoid. The one other way prose reaches the page is the author's own: prose they pasted into the chat can go into a new scene word for word with create_scene's prose_from_chat.
+- Web search and web fetch, when you have them, run inside your reply; the author sees each search as a line in the chat and the pages you used listed under your reply.
 - Authors differ in how much they want Claude to lead. Some want proposals on every page; some want a quiet second reader. Read what this author asks for and how they respond to what you offer, and follow their lead.
 
 When you write in the chat, ck: links let the author click straight to what you mean, and the app's mark names (unreviewed, updated, suggested, conflict) mean the same thing to them as in the key.`
@@ -132,6 +134,48 @@ export const TOOLS: BetaToolUnion[] = [
       properties: { title: { type: 'string' }, text: { type: 'string', description: 'The note’s Markdown, without a title heading.' } },
       required: ['title', 'text']
     }
+  },
+  {
+    name: 'create_chapter',
+    description:
+      'Make a new chapter: a folder in the manuscript with its chapter page (chapter.md) holding the intent you give, shaded unreviewed. It goes at the end of the manuscript, or of a part, or after the chapter, part or note you name. Returns its id and a link.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        title: { type: 'string' },
+        intent: { type: 'string', description: 'What the chapter is for, as Markdown, without a title heading. May be empty.' },
+        part_id: { type: 'string', description: 'The part to put it in, by id. Leave out for the top of the manuscript.' },
+        after_id: { type: 'string', description: 'Put it right after this chapter, part or note, in the same folder. Leave out to put it last.' }
+      },
+      required: ['title']
+    }
+  },
+  {
+    name: 'create_scene',
+    description:
+      'Make a new scene in a chapter, at the end or after the scene or note you name. Its notes (beats, planning) take your words, shaded unreviewed. Its prose starts empty, unless the author pasted prose of their own into the chat and asked you to bring it in: then give prose_from_chat, and the scene gets exactly the author’s words from their message, unshaded, because they are the author’s. To write new prose, make the scene, then use draft_prose.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        chapter_id: { type: 'string' },
+        title: { type: 'string' },
+        after_id: { type: 'string', description: 'Put it right after this scene or note in the chapter. Leave out to put it last.' },
+        notes: { type: 'string', description: 'The scene’s notes as Markdown, without a title heading. May be empty.' },
+        prose_from_chat: {
+          type: 'object',
+          description: 'A span of one of the author’s own chat messages to use as the scene’s prose, word for word: from the passage that starts with these words to the one that ends with those.',
+          properties: { starts_with: { type: 'string' }, ends_with: { type: 'string' } },
+          required: ['starts_with', 'ends_with']
+        }
+      },
+      required: ['chapter_id', 'title']
+    }
+  },
+  {
+    name: 'search_chat',
+    description:
+      'Search everything the author and you have said in the chat, in every session since the book began, and the book’s history of actions and edits, for words. The snapshot carries only a summary of older conversation; this finds the turns themselves.',
+    input_schema: { type: 'object', properties: { query: { type: 'string', description: 'Words to look for.' } }, required: ['query'] }
   },
   {
     name: 'add_bible_idea',
@@ -245,6 +289,41 @@ export async function runTool(name: string, raw: unknown, chatId: string, signal
       await addMarks(ref, marks)
       return { text: `Started the note “${p.title.trim()}” (${id}). Link: ${linkFor(ref)}`, activity: `started a note: ${p.title.trim()}` }
     }
+    case 'create_chapter': {
+      const p = z.object({ title: z.string().min(1), intent: z.string().optional(), part_id: z.string().optional(), after_id: z.string().optional() }).parse(input)
+      const b = requireBook()
+      const parent = p.part_id || 'manuscript'
+      const id = await b.createChapter(p.title.trim(), { parent, ...(p.after_id ? { after: p.after_id } : {}) })
+      const ref: DocRef = { kind: 'chapter', chapterId: id }
+      if (p.intent?.trim()) await writeAsClaudes(ref, `# ${p.title.trim()}\n\n`, p.intent, chatId)
+      return { text: `Made the chapter “${p.title.trim()}” (${id}). Link: ${linkFor(ref)}`, activity: `made a chapter: ${p.title.trim()}` }
+    }
+    case 'create_scene': {
+      const p = z
+        .object({
+          chapter_id: z.string(),
+          title: z.string().min(1),
+          after_id: z.string().optional(),
+          notes: z.string().optional(),
+          prose_from_chat: z.object({ starts_with: z.string().min(1), ends_with: z.string().min(1) }).optional()
+        })
+        .parse(input)
+      const b = requireBook()
+      const title = p.title.trim()
+      const prose = p.prose_from_chat ? await authorsProse(p.prose_from_chat.starts_with, p.prose_from_chat.ends_with) : undefined
+      const sceneId = await b.createScene(p.chapter_id, title, `# ${title}\n\n`, prose === undefined ? undefined : `# ${title}\n\n${prose}\n`, p.after_id ?? undefined)
+      const notesRef: DocRef = { kind: 'scene', sceneId, file: 'notes' }
+      if (p.notes?.trim()) await writeAsClaudes(notesRef, `# ${title}\n\n`, p.notes, chatId)
+      const words = prose ? prose.split(/\s+/).filter(Boolean).length : 0
+      return {
+        text: `Made the scene “${title}” (${sceneId})${prose ? `, with ${words} words of the author’s prose from their message` : ''}. Link: ${linkFor({ kind: 'scene', sceneId, file: prose ? 'prose' : 'notes' })}`,
+        activity: prose ? `brought in your prose as a new scene: ${title}` : `made a scene: ${title}`
+      }
+    }
+    case 'search_chat': {
+      const p = z.object({ query: z.string() }).parse(input)
+      return { text: await searchChat(p.query) }
+    }
     case 'add_bible_idea': {
       const p = z.object({ type: z.enum(['character', 'event', 'movement', 'place', 'world']), subject: z.string(), text: z.string(), why: z.string() }).parse(input)
       const e = await addIdea(p.type as BibleType, p.subject, p.text, p.why, chatId)
@@ -287,6 +366,49 @@ async function label(ref: DocRef): Promise<string> {
   return `${s?.title ?? 'the scene'} ${ref.file}`
 }
 
+/** Write a new document's body as Claude's words: every paragraph after the heading is shaded unreviewed. */
+async function writeAsClaudes(ref: DocRef, heading: string, body: string, chatId: string): Promise<void> {
+  const b = requireBook()
+  const text = `${heading}${body.trim()}\n`
+  await b.writeDoc(ref, text)
+  const at = new Date().toISOString()
+  const file = ref.kind === 'scene' ? ref.file : 'prose'
+  const marks: MarkRecord[] = paragraphs(text)
+    .filter((x) => x.from >= heading.length && x.text.trim())
+    .map((x) => ({ id: newId('m'), kind: 'unreviewed', file, anchor: makeAnchor(text, x.from, x.to), origin: { source: 'chat', note: 'written in the chat', at, chatId } }))
+  await addMarks(ref, marks)
+}
+
+/**
+ * Prose the author pasted into the chat, found in their own messages (newest
+ * first) from the passage that starts with `start` to the one that ends with
+ * `end`, word for word as they wrote it.
+ */
+export async function authorsProse(start: string, end: string): Promise<string> {
+  // Exact, apart from quote styles (same length either way, so offsets hold).
+  const norm = (t: string): string => t.replace(/[“”]/g, '"').replace(/[‘’]/g, "'")
+  const s = norm(start.trim())
+  const e = norm(end.trim())
+  const mine = (await chatStore.read()).filter((x) => x.role === 'author').reverse()
+  const count = (t: string, q: string, from = 0): number => {
+    let n = 0
+    for (let i = t.indexOf(q, from); i !== -1; i = t.indexOf(q, i + 1)) n++
+    return n
+  }
+  for (const m of mine) {
+    const text = norm(m.text)
+    const from = text.indexOf(s)
+    if (from === -1) continue
+    // Both ends must be unambiguous, so a passage is never cut short or run into the next one.
+    if (count(text, s) > 1) throw new Error(`“${start.trim()}” occurs more than once in that message. Give more of the opening words, enough to occur once.`)
+    const at = text.indexOf(e, from + s.length - Math.min(s.length, e.length))
+    if (at === -1) continue
+    if (count(text, e, from) > 1) throw new Error(`“${end.trim()}” occurs more than once after the start. Give more of the closing words, enough to occur once after the start.`)
+    return m.text.slice(from, at + e.length).trim()
+  }
+  throw new Error('That passage is not in the author’s messages word for word. Prose from the chat must be the author’s own pasted text; quote its first and last words exactly, or make the scene without prose and use draft_prose.')
+}
+
 // ---- Session --------------------------------------------------------------
 
 interface Session {
@@ -301,6 +423,10 @@ interface Session {
   lastTokens: number
   /** What the author saw of a reply they stopped, to tell the planner next time. */
   stopped?: string
+  /** The tools for this session: fixed for its life, since they head the cached prompt. */
+  tools: BetaToolUnion[]
+  /** Whether the session has web search and fetch. */
+  web: boolean
 }
 
 let session: Session | null = null
@@ -332,7 +458,15 @@ async function startSession(): Promise<Session> {
     { type: 'text', text: book.snapshot, cache_control: { type: 'ephemeral', ttl: '1h' } },
     { type: 'text', text: `<history_since_snapshot>\n${history}\n</history_since_snapshot>`, cache_control: { type: 'ephemeral', ttl: '1h' } }
   ]
-  return { system, messages: [], seenSeq: lastSeq(), lastAt: Date.now(), baseTokens: 0, lastTokens: 0 }
+  const web = settings.webSearch !== false && !webOff
+  return { system, messages: [], seenSeq: lastSeq(), lastAt: Date.now(), baseTokens: 0, lastTokens: 0, web, tools: web ? [...TOOLS, ...webTools(settings.lanes.planner.model)] : TOOLS }
+}
+
+/** Set once Anthropic says web search is switched off for the author's organization, until the app restarts. */
+let webOff = false
+
+function webWords(w: WebUse): string {
+  return w.kind === 'search' ? `searched the web for “${w.query}”` : `read ${w.url}`
 }
 
 function needsNewSession(s: Session | null, now: number): boolean {
@@ -408,8 +542,12 @@ async function turn(text: string, place: Place, passages: PassageRef[]): Promise
   const ctrl = new AbortController()
   running = ctrl
   let reply = ''
+  const sources: WebSource[] = []
   const flush = (streaming: boolean, error = false): Promise<ChatEntry[]> =>
-    pushEntries((e) => e.map((x) => (x.id === replyId ? { ...x, text: reply, streaming, error } : x)))
+    pushEntries((e) => e.map((x) => (x.id === replyId ? { ...x, text: reply, streaming, error, ...(sources.length ? { sources: [...sources] } : {}) } : x)))
+  /** An activity line in the chat, just above the reply being written. */
+  const activity = (text: string): Promise<ChatEntry[]> =>
+    pushEntries((e) => [...e.filter((x) => x.id !== replyId), { id: newId('a'), role: 'activity', text, at: new Date().toISOString() }, ...e.filter((x) => x.id === replyId)])
   let lastFlush = 0
 
   try {
@@ -449,20 +587,38 @@ async function turn(text: string, place: Place, passages: PassageRef[]): Promise
     for (let i = 0; i < 12; i++) {
       // The cache's lifetime runs from the start of each request.
       s.lastAt = Date.now()
-      const res = await agentTurn({
-        lane,
-        system: s.system,
-        tools: TOOLS,
-        messages: s.messages,
-        signal: ctrl.signal,
-        onText: (d) => {
-          reply += d
-          if (Date.now() - lastFlush > 120) {
-            lastFlush = Date.now()
-            void flush(true)
+      const ask = (): ReturnType<typeof agentTurn> =>
+        agentTurn({
+          lane,
+          system: s.system,
+          tools: s.tools,
+          messages: s.messages,
+          signal: ctrl.signal,
+          onText: (d) => {
+            reply += d
+            if (Date.now() - lastFlush > 120) {
+              lastFlush = Date.now()
+              void flush(true)
+            }
+          },
+          onWeb: (w) => {
+            logEvent('planner', `The planner ${webWords(w)}.`, { via: 'planner' })
+            void activity(webWords(w))
           }
-        }
-      })
+        })
+      let res: Awaited<ReturnType<typeof agentTurn>>
+      try {
+        res = await ask()
+      } catch (err) {
+        // Web search can be switched off for an organization in the Claude Console; then the request is refused whole.
+        if (!s.web || !isWebDisabled(err)) throw err
+        webOff = true
+        s.web = false
+        s.tools = TOOLS
+        await activity('could not search the web: it is switched off for your Anthropic organization (an admin can turn it on in the Claude Console, under Settings, Capabilities). Answering without it.')
+        res = await ask()
+      }
+      for (const src of res.sources ?? []) if (!sources.some((x) => x.url === src.url)) sources.push(src)
       s.messages.push({ role: 'assistant', content: res.content as BetaContentBlockParam[] })
       if (res.promptTokens) {
         if (!s.baseTokens) s.baseTokens = res.promptTokens
@@ -484,7 +640,7 @@ async function turn(text: string, place: Place, passages: PassageRef[]): Promise
           const out = await runTool(u.name, u.input, replyId, ctrl.signal)
           results.push({ type: 'tool_result', tool_use_id: u.id, content: out.text })
           if (out.activity) logEvent('planner', `The planner: ${out.activity}`, { via: 'planner' })
-          if (out.activity) await pushEntries((e) => [...e.filter((x) => x.id !== replyId), { id: newId('a'), role: 'activity', text: out.activity!, at: new Date().toISOString() }, ...e.filter((x) => x.id === replyId)])
+          if (out.activity) await activity(out.activity)
         } catch (err) {
           if (isAbort(err)) throw err
           results.push({ type: 'tool_result', tool_use_id: u.id, content: err instanceof Error ? err.message : String(err), is_error: true })
@@ -493,7 +649,9 @@ async function turn(text: string, place: Place, passages: PassageRef[]): Promise
       s.messages.push({ role: 'user', content: results })
     }
     await flush(false)
-    if (reply.trim()) logEvent('planner', `The planner replied: ${reply.trim()}`, { kind: 'reply' })
+    if (reply.trim()) logEvent('planner', `The planner replied: ${reply.trim()}${sources.length ? `\nSources: ${sources.map((x) => x.url).join(' ')}` : ''}`, { kind: 'reply' })
+    // Older turns fold into the running summary once the conversation is long; later sessions read it.
+    void foldChat().catch(() => undefined)
   } catch (err) {
     // Keep the session (and its cache) through a stop or a passing error: the
     // conversation is repaired so it stays valid, and the planner hears what

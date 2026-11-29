@@ -5,7 +5,7 @@
 
 import { DIRECTION_PAGES, type BibleEntry, type MarkRecord } from '@shared/types'
 import { requireBook } from './state'
-import { alertStore, bibleStore, chatStore, summaryStore } from './stores'
+import { alertStore, bibleStore, summaryStore } from './stores'
 import { stripHeading } from './project'
 
 function esc(s: string): string {
@@ -70,27 +70,6 @@ export async function openAlertsText(): Promise<string> {
   const alerts = (await alertStore.read()).filter((a) => a.status === 'open')
   if (!alerts.length) return '<open_alerts>(none)</open_alerts>'
   return `<open_alerts>\n${alerts.map((a) => `- id=${a.id} ${a.kind}: ${a.title}. ${a.explanation}`).join('\n')}\n</open_alerts>`
-}
-
-/** Chat entries being handled right now: they reach Claude as the event in hand, not as history. */
-export const pendingChat = new Set<string>()
-
-/** The conversation between the author and the planner, newest last, within a budget. */
-export async function chatText(budget = 120_000): Promise<string> {
-  const entries = (await chatStore.read()).filter((e) => !e.streaming && !pendingChat.has(e.id))
-  const lines: string[] = []
-  let used = 0
-  for (let i = entries.length - 1; i >= 0; i--) {
-    const e = entries[i]
-    if (!e.text.trim()) continue
-    const who = e.role === 'author' ? `Author${e.place ? ` (on ${e.place.label})` : ''}` : e.role === 'claude' ? (e.error ? 'Planner (this reply failed; the author saw the error below)' : 'Planner') : 'Planner action'
-    const quotes = e.passages?.length ? ` [attached: ${e.passages.map((p) => `“${p.quote}”`).join(' ')}]` : ''
-    const line = `${who}: ${e.text.trim()}${quotes}`
-    if (used + line.length > budget) break
-    used += line.length
-    lines.unshift(line)
-  }
-  return lines.length ? `<chat>\n${lines.join('\n')}\n</chat>` : '<chat>(no conversation yet)</chat>'
 }
 
 function short(s: string, max = 160): string {

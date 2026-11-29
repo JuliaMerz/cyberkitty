@@ -9,8 +9,8 @@ CyberKitty is a desktop app for writing fiction with Claude one scene at a time.
 ## What v1 does
 
 **Writing a scene**
-- Notes for scratch work: a Notes section in the rail, and notes you can place anywhere among the chapters and scenes. They are never part of the book (no word counts, no bible facts, no alerts, not in the manuscript export); Claude reads them as your scratch work and can start one when you ask it to keep something. A note in a chapter can become a scene.
-- Chapters and scenes in the left rail. A scene is two Markdown files side by side: its notes (the scratchpad) and its prose. An Obsidian-style live-preview editor; Markdown syntax fades until the cursor is on it.
+- Notes for scratch work: a Notes section in the rail, with folders inside folders, and notes you can place anywhere among the chapters and scenes. They are never part of the book (no word counts, no bible facts, no alerts, not in the manuscript export); Claude reads them as your scratch work and can start one when you ask it to keep something. A note in a chapter can become a scene.
+- Chapters and scenes in the left rail. Group chapters in parts (folders of chapters, which can nest); move a chapter in or out from its chapter page and its scenes, review state and links go with it. A scene is two Markdown files side by side: its notes (the scratchpad) and its prose. An Obsidian-style live-preview editor; Markdown syntax fades until the cursor is on it.
 - **Draft it**: the writer drafts from your notes and your style page, streamed into the prose file. Select notes to draft only those beats, or put the cursor on a `[bracketed gap]`. Quoted lines in the notes are pinned and used word for word.
 - Everything Claude wrote is shaded **unreviewed**, per paragraph. Hover a shade for small buttons: Accept, other ways to say the sentence, talk about it in chat. Typing in a paragraph also makes it yours.
 - Select any text for the toolbar: Comment (attach it to chat), Plainer, Shorter, Rougher, More concrete, Like my samples, Alternatives. Rewrites arrive as **suggestions**: the old words struck, the new ones dashed and paler, Accept or Reject on hover.
@@ -19,6 +19,8 @@ CyberKitty is a desktop app for writing fiction with Claude one scene at a time.
 
 **Talking it through**
 - One chat for the whole book, beside every page. It knows the page, paragraph and selection you are on. Claude acts on the page only through suggestions, and never writes prose itself: it briefs the writer. Links in its replies go to the passage, wearing that passage's mark.
+- Claude can make chapters and scenes when you ask, and bring prose you pasted into the chat into a new scene word for word. It can search the web and read pages (Settings can turn this off); what it looked up shows in the chat, with its sources under the reply.
+- The conversation is saved in the book folder and carries on after a restart: the newer turns word for word, older ones as a running summary, and Claude can search every turn and everything that happened.
 
 **The book around the scene**
 - Direction pages: summary, theme, tropes, characters and arcs, outline, style. Plain Markdown files at the top of the book folder.
@@ -31,7 +33,7 @@ CyberKitty is a desktop app for writing fiction with Claude one scene at a time.
 **Underneath**
 - Review state lives in self-healing sidecars under `.cyberkitty/`. Edit the Markdown anywhere and the marks find their way back.
 - Hidden history in `.cyberkitty/history.git`; your own git is untouched.
-- Settings: API key (OS keychain), model and effort per kind of work, daily spending cap for background work, how much Claude volunteers, pause lengths.
+- Settings: API key (OS keychain; Settings says whether it is saved and stays after a restart), web search on or off, model and effort per kind of work, daily spending cap for background work, how much Claude volunteers, pause lengths.
 
 Not built yet: voice. See [docs/PLAN.md](docs/PLAN.md).
 
@@ -49,7 +51,10 @@ manuscript/01-the-harbor/chapter.md            # The Harbor
 manuscript/01-the-harbor/01-arrival.md         prose only
 manuscript/01-the-harbor/01-arrival.notes.md   the scratchpad
 manuscript/01-the-harbor/01n-smells.note.md    a note of yours between two scenes; never part of the book
-notes/ferry-timetable.md                       the Notes section: any Markdown files and folders
+manuscript/02-part-two/part.md                 # Part Two   (a part: a folder of chapter folders)
+manuscript/02-part-two/01-the-island/          a chapter in that part
+notes/ferry-timetable.md                       the Notes section: any Markdown files
+notes/Research/Places/the-harbour.md           and folders, at any depth
 .cyberkitty/                                   sidecars, chat, alerts and history; safe to delete (you lose review state and the bible's links to its sources, never words)
 ```
 

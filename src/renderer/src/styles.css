@@ -128,9 +128,6 @@ button {
 .rail-row:hover {
   background: rgba(27, 30, 39, 0.05);
 }
-.rail-row.indent {
-  padding-left: 28px;
-}
 .rail-row.current {
   background: var(--rail-current);
   color: var(--ink);
@@ -153,9 +150,6 @@ button {
 }
 .rail-note.current {
   color: var(--ink);
-}
-.rail-note.indent {
-  padding-left: 28px;
 }
 .note-glyph {
   opacity: 0.8;
@@ -1518,4 +1512,58 @@ textarea.field {
   font-size: 11px;
   color: var(--ink-3);
   margin-bottom: 2px;
+}
+
+/* Folders: notes folders and parts */
+.rail-folder-row {
+  justify-content: flex-start;
+  gap: 4px;
+  padding-right: 8px;
+}
+.rail-folder-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-weight: 400;
+  color: var(--ink-2);
+}
+.rail-part-row .rail-folder-title {
+  font-weight: 600;
+}
+.folder-glyph {
+  opacity: 0.8;
+}
+.folder-body {
+  max-width: 720px;
+  padding: 8px 32px 32px;
+}
+.title-field {
+  height: 28px;
+  min-width: 220px;
+}
+.crumb-group {
+  display: inline-flex;
+  align-items: center;
+  gap: inherit;
+}
+
+/* Web sources under a chat reply */
+.chat-sources {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line-2, rgba(27, 30, 39, 0.08));
+  font-size: 12.5px;
+}
+.chat-sources a {
+  color: var(--ink-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.key-status p {
+  margin: 6px 0 0;
 }

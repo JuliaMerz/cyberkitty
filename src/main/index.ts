@@ -3,12 +3,12 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { app, BrowserWindow, dialog, ipcMain, Menu, shell, type MenuItemConstructorOptions } from 'electron'
 import { watch, type FSWatcher } from 'chokidar'
-import { docKey, type AlternativesRequest, type BibleEntry, type BookTree, type ChangeSpec, type Correction, type DocRef, type DraftRequest, type HunkDecision, type KeyResult, type MarkRecord, type NotePlace, type PassageRef, type Place, type RewriteRequest, type Settings, type ToolResult } from '@shared/types'
+import { docKey, type AlternativesRequest, type BibleEntry, type BookTree, type ChangeSpec, type Correction, type DocRef, type DraftRequest, type HunkDecision, type KeyResult, type MarkRecord, type NotePlace, type PassageRef, type Place, type Placement, type RewriteRequest, type Settings, type ToolResult } from '@shared/types'
 import { firstHeading } from '@shared/notes'
 import { BIBLE_DIR } from '@shared/biblemd'
 import { Book, META } from './project'
 import { History } from './history'
-import { getApiKey, getSpend, loadSettings, saveSettings, setApiKey } from './settings'
+import { getSpend, keyStatus, loadSettings, saveSettings, setApiKey } from './settings'
 import { alternatives, ghostText, rewrite, runDraft } from './writer'
 import { canCall, checkKey, describeError, setSpendListener } from './gateway'
 import { flushUi, send, state, uiFlushed } from './state'
@@ -25,6 +25,8 @@ import { mergeChange, proposeChange, runChange, saveChange, undoChange } from '.
 import { drawDiagram } from './diagrams'
 import { EXPORT_NAMES, exportMarkdown, type ExportKind } from './export'
 import { DraftJob, draftsInFlight } from './drafts'
+import { moveManuscriptFolder, moveNoteFolder, rewriteIds } from './folders'
+import { healChat } from './chatmemory'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 
@@ -76,6 +78,7 @@ async function openBook(dir: string): Promise<BookTree | null> {
   startWatching(state.book)
   // Write the bible's Markdown files (books from before them get them now).
   await bibleStore.update((all) => all).catch(() => undefined)
+  await healChat().catch(() => undefined)
   void state.history.snapshot('Opened the book')
   return treeWithCounts(state.book)
 }
@@ -341,19 +344,17 @@ function registerIpc(): void {
   handle('settings:get', () => loadSettings())
   handle('settings:set', async (patch: Partial<Settings>) => {
     const next = await saveSettings(patch)
-    if (patch.blockingHelp || patch.lanes) resetPlanner()
+    if (patch.blockingHelp || patch.lanes || patch.webSearch !== undefined) resetPlanner()
     return next
   })
-  handle('key:has', async () => Boolean(await getApiKey()))
+  handle('key:has', () => canCall())
+  handle('key:status', () => keyStatus())
   handle('key:set', async (key: string): Promise<KeyResult> => {
-    if (!key.trim()) {
-      await setApiKey('')
-      return { saved: true }
-    }
+    if (!key.trim()) return { saved: true, status: await setApiKey('') }
     const check = await checkKey(key.trim())
     if (!check.ok && check.bad) return { saved: false, message: check.message }
-    await setApiKey(key)
-    return check.ok ? { saved: true } : { saved: true, message: check.message }
+    const status = await setApiKey(key)
+    return check.ok ? { saved: true, status } : { saved: true, message: check.message, status }
   })
   handle('spend:get', () => getSpend())
 
@@ -376,9 +377,39 @@ function registerIpc(): void {
   handle('book:import', (chapterId: string) => importMarkdown(chapterId))
   handle('book:open', (dir: string) => openBook(dir))
   handle('book:get', async () => (state.book ? treeWithCounts(state.book) : null))
-  handle('book:create-chapter', async (title: string) => {
+  handle('book:create-chapter', async (title: string, at?: Placement) => {
     const b = requireBook()
-    await b.createChapter(title)
+    const chapterId = await b.createChapter(title, at)
+    return { tree: await treeWithCounts(b), chapterId }
+  })
+  handle('book:create-part', async (title: string, at?: Placement) => {
+    const b = requireBook()
+    const partId = await b.createPart(title, at)
+    return { tree: await treeWithCounts(b), partId }
+  })
+  handle('book:rename-part', async (partId: string, title: string) => {
+    const b = requireBook()
+    await b.renamePart(partId, title)
+    return treeWithCounts(b)
+  })
+  handle('book:move-folder', async (id: string, at: Placement) => {
+    const b = requireBook()
+    const to = await moveManuscriptFolder(id, at)
+    return { tree: await treeWithCounts(b), id: to }
+  })
+  handle('book:create-note-folder', async (name: string, parent?: string) => {
+    const b = requireBook()
+    const id = await b.createNoteFolder(name, parent)
+    return { tree: await treeWithCounts(b), id }
+  })
+  handle('book:move-note-folder', async (id: string, parent: string, name?: string) => {
+    const b = requireBook()
+    const to = await moveNoteFolder(id, parent, name)
+    return { tree: await treeWithCounts(b), id: to }
+  })
+  handle('book:remove-folder', async (id: string) => {
+    const b = requireBook()
+    await b.removeEmptyFolder(id)
     return treeWithCounts(b)
   })
   handle('book:create-scene', async (chapterId: string, title: string) => {
@@ -394,6 +425,7 @@ function registerIpc(): void {
   handle('book:move-note', async (noteId: string, place: NotePlace) => {
     const b = requireBook()
     const to = await b.moveNote(noteId, place)
+    await rewriteIds(noteId, to)
     return { tree: await treeWithCounts(b), noteId: to }
   })
   handle('book:note-to-scene', async (noteId: string) => {

@@ -16,7 +16,9 @@
 
 import { DIRECTION_PAGES, type DocRef, type PageName } from '@shared/types'
 import { filledStyle } from '@shared/style'
-import { bibleLine, chatText, openAlertsText, reviewStateText } from './context'
+import { partTitles, readingOrder } from '@shared/tree'
+import { chatText } from './chatmemory'
+import { bibleLine, openAlertsText, reviewStateText } from './context'
 import { closeBatch, eventsSince, lastSeq, recentActions, renderBatches } from './eventlog'
 import { stripHeading } from './project'
 import { requireBook, state } from './state'
@@ -57,7 +59,7 @@ interface Rendered {
   /** Notes before the first chapter. */
   notesFirst: Unit[]
   /** Each chapter's scenes and notes in order, and the notes that follow the chapter. */
-  chapters: Array<{ id: string; number: number; title: string; intent: Unit; scenes: Unit[]; notesAfter: Unit[] }>
+  chapters: Array<{ id: string; number: number; title: string; part?: string; intent: Unit; scenes: Unit[]; notesAfter: Unit[] }>
   /** Chapter and scene ids and titles in order, to notice structural changes. */
   contents: string
   /** Open alerts and the conversation so far, in history mode. */
@@ -122,12 +124,13 @@ async function render(mode: SnapshotMode, upTo: number): Promise<Rendered> {
   const contents: string[] = []
   const notes = await noteUnits(tree.notes.map((n) => n.id))
   for (const n of tree.notes) contents.push(`note ${n.id} · ${n.title}`)
-  // Manuscript-level notes: before the first chapter, and after each chapter.
+  // Manuscript-level notes (between chapters, in parts or not): before the first chapter, and after each chapter.
   const between = new Map<string | null, string[]>()
   let last: string | null = null
-  for (const id of tree.order) {
-    if (tree.chapters.some((c) => c.id === id)) last = id
-    else between.set(last, [...(between.get(last) ?? []), id])
+  for (const item of readingOrder(tree)) {
+    if (item.kind === 'chapter') last = item.chapter.id
+    else if (item.kind === 'note') between.set(last, [...(between.get(last) ?? []), item.note.id])
+    else contents.push(`part ${item.part.id} · ${item.part.title}`)
   }
   for (const id of between.get(null) ?? []) contents.push(`note ${id}`)
   const notesFirst = await noteUnits(between.get(null) ?? [])
@@ -161,6 +164,7 @@ async function render(mode: SnapshotMode, upTo: number): Promise<Rendered> {
       id: c.id,
       number: c.number,
       title: c.title,
+      part: partTitles(tree, c.id).join(' / ') || undefined,
       intent: { key: `intent:${c.id}`, label: `chapter intent ${c.id}`, text: `<chapter_intent chapter_id="${esc(c.id)}">\n${intent || '(empty)'}\n</chapter_intent>` },
       scenes: units,
       notesAfter: await noteUnits(between.get(c.id) ?? [])
@@ -197,7 +201,7 @@ function assemble(r: Rendered): string {
   out.push(`<manuscript title="${esc(r.title)}">`)
   out.push(...r.notesFirst.map((n) => n.text))
   for (const c of r.chapters) {
-    out.push(`<chapter id="${esc(c.id)}" number="${c.number}" title="${esc(c.title)}">`, c.intent.text, ...c.scenes.map((s) => s.text), '</chapter>', ...c.notesAfter.map((n) => n.text))
+    out.push(`<chapter id="${esc(c.id)}" number="${c.number}" title="${esc(c.title)}"${c.part ? ` part="${esc(c.part)}"` : ''}>`, c.intent.text, ...c.scenes.map((s) => s.text), '</chapter>', ...c.notesAfter.map((n) => n.text))
   }
   out.push('</manuscript>')
   if (r.extras) out.push(r.extras)

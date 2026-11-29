@@ -5,7 +5,7 @@
 import Anthropic from '@anthropic-ai/sdk'
 import type { BetaContentBlock, BetaMessageParam, BetaTextBlockParam, BetaToolUnion } from '@anthropic-ai/sdk/resources/beta/messages/messages'
 import { costUsd, promptTokens } from '@shared/pricing'
-import type { SpendSummary } from '@shared/types'
+import type { SpendSummary, WebSource } from '@shared/types'
 import type { LaneSetting } from '@shared/types'
 import { addSpend, getApiKey, getSpend } from './settings'
 import { fake } from './fake'
@@ -174,7 +174,11 @@ export interface AgentTurnArgs {
   messages: BetaMessageParam[]
   signal?: AbortSignal
   onText?: (delta: string) => void
+  /** A web search or a page read, as it starts. They run at Anthropic, inside the request. */
+  onWeb?: (w: WebUse) => void
 }
+
+export type WebUse = { kind: 'search'; query: string } | { kind: 'fetch'; url: string }
 
 export interface AgentTurnResult {
   content: BetaContentBlock[]
@@ -183,11 +187,63 @@ export interface AgentTurnResult {
   costUsd: number
   /** The whole prompt's size in tokens, cached or not. */
   promptTokens?: number
+  /** Web pages the reply cites or read, in order, once each. */
+  sources?: WebSource[]
+}
+
+/**
+ * The web tools for a model: the newer versions filter results with code
+ * before they reach the context; models without them get the basic ones.
+ */
+export function webTools(model: string): BetaToolUnion[] {
+  const filtering = !/haiku/.test(model)
+  return filtering
+    ? [
+        { type: 'web_search_20260209', name: 'web_search', max_uses: 8 },
+        { type: 'web_fetch_20260209', name: 'web_fetch', max_uses: 8 }
+      ]
+    : [
+        { type: 'web_search_20250305', name: 'web_search', max_uses: 8 },
+        { type: 'web_fetch_20250910', name: 'web_fetch', max_uses: 8 }
+      ]
+}
+
+/** What a server tool call is, for the chat. */
+export function webUse(b: BetaContentBlock): WebUse | null {
+  if (b.type !== 'server_tool_use') return null
+  const input = (b.input ?? {}) as { query?: unknown; url?: unknown }
+  if (b.name === 'web_search' && typeof input.query === 'string') return { kind: 'search', query: input.query }
+  if (b.name === 'web_fetch' && typeof input.url === 'string') return { kind: 'fetch', url: input.url }
+  return null
+}
+
+/** The pages a reply drew on: every search result it cites and every page it read. */
+export function webSources(content: BetaContentBlock[]): WebSource[] {
+  const out = new Map<string, WebSource>()
+  for (const b of content) {
+    if (b.type === 'text')
+      for (const c of b.citations ?? []) if (c.type === 'web_search_result_location' && !out.has(c.url)) out.set(c.url, { url: c.url, title: c.title || c.url })
+    if (b.type === 'web_fetch_tool_result' && b.content.type === 'web_fetch_result' && !out.has(b.content.url))
+      out.set(b.content.url, { url: b.content.url, title: b.content.content.title || b.content.url })
+  }
+  return [...out.values()]
+}
+
+/** Whether the API turned a request down because web search or fetch is switched off for the organization. */
+export function isWebDisabled(err: unknown): boolean {
+  return isBadRequest(err) && /web (search|fetch)/i.test(err instanceof Error ? err.message : String(err))
 }
 
 /** One request of the planner's agent loop. The caller runs tools and loops. */
 export async function agentTurn(args: AgentTurnArgs): Promise<AgentTurnResult> {
-  if (FAKE()) return fake.agent(args)
+  if (FAKE()) {
+    const r = await fake.agent(args)
+    for (const b of r.content) {
+      const w = webUse(b)
+      if (w) args.onWeb?.(w)
+    }
+    return { ...r, sources: webSources(r.content) }
+  }
   const c = await client()
   const stream = c.beta.messages.stream(
     {
@@ -206,7 +262,24 @@ export async function agentTurn(args: AgentTurnArgs): Promise<AgentTurnResult> {
     },
     { signal: args.signal }
   )
-  stream.on('text', (delta) => args.onText?.(delta))
+  // Text after a web search is a new paragraph; text split by citations is not.
+  let wrote = false
+  let afterTool = false
+  stream.on('streamEvent', (e) => {
+    if (e.type !== 'content_block_start') return
+    if (e.content_block.type === 'text') {
+      if (afterTool && wrote) args.onText?.('\n\n')
+      afterTool = false
+    } else if (e.content_block.type !== 'thinking' && e.content_block.type !== 'redacted_thinking') afterTool = true
+  })
+  stream.on('contentBlock', (b) => {
+    const w = webUse(b)
+    if (w) args.onWeb?.(w)
+  })
+  stream.on('text', (delta) => {
+    if (delta) wrote = true
+    args.onText?.(delta)
+  })
   const final = await stream.finalMessage()
   const u = final.usage
   return {
@@ -214,7 +287,8 @@ export async function agentTurn(args: AgentTurnArgs): Promise<AgentTurnResult> {
     stopReason: final.stop_reason,
     model: final.model,
     costUsd: await record(final.model, u),
-    promptTokens: (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0)
+    promptTokens: (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0),
+    sources: webSources(final.content)
   }
 }
 

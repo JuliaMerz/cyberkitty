@@ -97,6 +97,26 @@ export const fake = {
           costUsd: 0
         }
       }
+      if (/look (it )?up|search the web/i.test(message)) {
+        const query = message.replace(/^[\s\S]*?(look (it )?up|search the web)( for)?\s*/i, '').trim() || 'ferry timetables'
+        const url = 'https://example.com/ferry-timetables'
+        const lead = 'Let me look that up.'
+        const found = 'The last ferry of the day usually leaves before dusk.'
+        await trickle(lead, args.onText, args.signal)
+        args.onText?.('\n\n')
+        await trickle(found, args.onText, args.signal)
+        return {
+          content: [
+            { type: 'text', text: lead, citations: null },
+            { type: 'server_tool_use', id: 'srvtoolu_fake', name: 'web_search', input: { query } },
+            { type: 'web_search_tool_result', tool_use_id: 'srvtoolu_fake', content: [{ type: 'web_search_result', url, title: 'Ferry timetables', encrypted_content: '', page_age: null }] },
+            { type: 'text', text: found, citations: [{ type: 'web_search_result_location', url, title: 'Ferry timetables', cited_text: found, encrypted_index: '' }] }
+          ] as unknown as AgentTurnResult['content'],
+          stopReason: 'end_turn',
+          model: 'fake-planner',
+          costUsd: 0
+        }
+      }
       reply = 'Noted. Tell me more about what this scene is for.'
     }
     await trickle(reply, args.onText, args.signal)

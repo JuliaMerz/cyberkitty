@@ -37,6 +37,12 @@ export function ChatPane({ place, passages, onRemovePassage, onClearPassages, fo
     }
   }, [])
 
+  // The chat stays open beside every page, Settings too: look again whenever the author moves, so a key just saved clears the warning.
+  const placeLabel = place.label
+  useEffect(() => {
+    void ck.hasApiKey().then(setHasKey)
+  }, [placeLabel])
+
   useEffect(() => {
     list.current?.scrollTo({ top: list.current.scrollHeight })
   }, [entries])
@@ -139,8 +145,26 @@ function Entry({ entry }: { entry: ChatEntry }): React.JSX.Element {
       ))}
       <Markdown text={entry.text || (entry.streaming ? '…' : '')} />
       {entry.streaming && <span className="pulse" aria-label="Claude is writing" />}
+      {entry.sources?.length ? (
+        <div className="chat-sources" aria-label="Sources">
+          <span className="mono muted">Sources</span>
+          {entry.sources.map((s) => (
+            <a key={s.url} href={s.url} target="_blank" rel="noreferrer" title={s.url}>
+              {s.title || hostOf(s.url)} <span className="muted">· {hostOf(s.url)}</span>
+            </a>
+          ))}
+        </div>
+      ) : null}
     </div>
   )
+}
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '')
+  } catch {
+    return url
+  }
 }
 
 // ---- A small, safe Markdown renderer -------------------------------------------

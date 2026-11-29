@@ -12,6 +12,7 @@
 // - Story bible: the planned page, then the bible's Markdown files.
 
 import { BIBLE_DIR, BIBLE_FILES } from '@shared/biblemd'
+import { readingOrder } from '@shared/tree'
 import { BIBLE_TYPES, DIRECTION_PAGES } from '@shared/types'
 import type { Book } from './project'
 import { stripHeading } from './project'
@@ -46,9 +47,16 @@ export async function manuscriptMarkdown(b: Book): Promise<string> {
   const tree = await b.tree()
   const scenes = await b.scenes()
   const out = [`# ${tree.title}`]
-  for (const c of tree.chapters) {
+  // A part's title comes before its first chapter with prose; a part with none is left out.
+  let pending: string[] = []
+  for (const item of readingOrder(tree)) {
+    if (item.kind === 'part') pending = [...pending.slice(0, item.depth), item.part.title]
+    if (item.kind !== 'chapter') continue
+    const c = item.chapter
     const prose = scenes.filter((s) => s.chapterId === c.id).map((s) => nest(s.prose ?? '', 1)).filter(Boolean)
     if (!prose.length) continue
+    for (const title of pending) out.push(`## ${title}`)
+    pending = []
     out.push(`## ${c.title}`, prose.join(`\n\n${SCENE_BREAK}\n\n`))
   }
   return join(out)
@@ -79,18 +87,22 @@ export async function notesMarkdown(b: Book): Promise<string> {
     for (const n of tree.notes) {
       if (n.folder !== folder) {
         folder = n.folder
-        out.push(`### ${folder.slice('notes/'.length)}`)
+        out.push(`### ${folder.slice('notes/'.length).split('/').join(' / ')}`)
       }
       const body = nest(notes.find((x) => x.id === n.id)?.text ?? '', folder === 'notes' ? 2 : 3)
       out.push(`${folder === 'notes' ? '###' : '####'} ${n.title}`, ...(body ? [body] : []))
     }
   }
-  for (const id of tree.order) {
-    const c = tree.chapters.find((x) => x.id === id)
-    if (!c) {
-      out.push(...note(id, 2))
+  for (const item of readingOrder(tree)) {
+    if (item.kind === 'part') {
+      out.push(`## ${item.part.title}`)
       continue
     }
+    if (item.kind === 'note') {
+      out.push(...note(item.note.id, 2))
+      continue
+    }
+    const c = item.chapter
     out.push(`## Chapter ${c.number}: ${c.title}`)
     const intent = nest((await b.readText(`${c.id}/chapter.md`)) ?? '', 1)
     if (intent) out.push(intent)

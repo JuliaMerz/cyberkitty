@@ -18,7 +18,8 @@ export const DEFAULT_SETTINGS: Settings = {
   alternativesAhead: false,
   reviewWhenSeen: false,
   ghostText: false,
-  blockingHelp: 'some'
+  blockingHelp: 'some',
+  webSearch: true
 }
 
 export const LANE_LABELS: Record<keyof Settings['lanes'], { name: string; tasks: string }> = {

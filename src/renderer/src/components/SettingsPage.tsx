@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { DEFAULT_SETTINGS, LANE_LABELS } from '@shared/defaults'
 import { MODEL_CHOICES } from '@shared/pricing'
-import type { Effort, KeyResult, Lane, Settings, SpendSummary } from '@shared/types'
+import type { Effort, KeyResult, KeyStatus, Lane, Settings, SpendSummary } from '@shared/types'
 
 const ck = window.ck
 const EFFORTS: Effort[] = ['low', 'medium', 'high', 'xhigh', 'max']
@@ -23,15 +23,37 @@ function CacheLine({ spend }: { spend: SpendSummary | null }): React.JSX.Element
   )
 }
 
+/** Where the key in use comes from, in words. */
+function KeyLine({ status }: { status: KeyStatus | null }): React.JSX.Element | null {
+  if (!status) return null
+  const end = status.last4 ? <span className="mono">…{status.last4}</span> : null
+  return (
+    <div className="key-status" data-testid="key-status">
+      {status.source === 'saved' && <p className="ok">A key ending in {end} is saved on this computer, encrypted by its keychain. It stays after CyberKitty closes.</p>}
+      {status.source === 'session' && (
+        <p className="error-text">A key ending in {end} is in use until CyberKitty closes. This computer has no keychain CyberKitty can use, so it is not saved; you will need to paste it again next time.</p>
+      )}
+      {status.source === 'env' && <p className="muted">Using the key ending in {end} from the ANTHROPIC_API_KEY environment variable. A key saved here would take its place.</p>}
+      {status.source === 'none' && <p className="muted">No key yet. Drafting and the chat need one.</p>}
+      {status.problem && (
+        <p className="error-text" role="alert">
+          {status.problem}
+        </p>
+      )}
+    </div>
+  )
+}
+
 export function SettingsPage({ settings, onChange }: { settings: Settings; onChange: (s: Settings) => void }): React.JSX.Element {
-  const [hasKey, setHasKey] = useState<boolean | null>(null)
+  const [status, setStatus] = useState<KeyStatus | null>(null)
+  const hasKey = status ? status.source !== 'none' : null
   const [key, setKey] = useState('')
   const [saved, setSaved] = useState<KeyResult | null>(null)
   const [checking, setChecking] = useState(false)
   const [spend, setSpend] = useState<SpendSummary | null>(null)
 
   useEffect(() => {
-    void ck.hasApiKey().then(setHasKey)
+    void ck.keyStatus().then(setStatus)
     void ck.getSpend().then(setSpend)
     return ck.onSpend(setSpend)
   }, [])
@@ -45,7 +67,7 @@ export function SettingsPage({ settings, onChange }: { settings: Settings; onCha
     try {
       const result = await ck.setApiKey(key)
       if (result.saved) setKey('')
-      setHasKey(await ck.hasApiKey())
+      setStatus(result.status ?? (await ck.keyStatus()))
       setSaved(result)
     } catch (err) {
       setSaved({ saved: false, message: String(err instanceof Error ? err.message : err) })
@@ -83,8 +105,21 @@ export function SettingsPage({ settings, onChange }: { settings: Settings; onCha
               {checking ? 'Checking…' : 'Save key'}
             </button>
           </div>
-          {saved && (saved.message ? <p className={saved.saved ? 'muted' : 'error-text'} role="alert">{saved.message}</p> : <p className="ok">Saved. Anthropic accepted the key.</p>)}
-          {hasKey === false && !saved && <p className="muted">No key yet. Drafting needs one.</p>}
+          {saved && (saved.message ? <p className={saved.saved ? 'muted' : 'error-text'} role="alert">{saved.message}</p> : <p className="ok">Anthropic accepted the key.</p>)}
+          <KeyLine status={status} />
+          {status?.source === 'saved' || status?.source === 'session' ? (
+            <button
+              className="linkish small"
+              onClick={() =>
+                void ck.setApiKey('').then((r) => {
+                  setSaved(null)
+                  setStatus(r.status ?? null)
+                })
+              }
+            >
+              Remove the key from this computer
+            </button>
+          ) : null}
         </section>
 
         <section>
@@ -161,6 +196,10 @@ export function SettingsPage({ settings, onChange }: { settings: Settings; onCha
           <label className="row check">
             <input type="checkbox" checked={settings.reviewWhenSeen} onChange={(e) => void update({ reviewWhenSeen: e.target.checked })} />
             <span>Count Claude’s paragraphs as reviewed once they have been fully on screen for a few seconds</span>
+          </label>
+          <label className="row check">
+            <input type="checkbox" checked={settings.webSearch !== false} onChange={(e) => void update({ webSearch: e.target.checked })} aria-label="Web search" />
+            <span>Let Claude search the web and read web pages from the chat. Searches run at Anthropic and cost about a cent each; the pages it used are listed under its reply.</span>
           </label>
         </section>
 

@@ -12,7 +12,7 @@
 //    logged right after it;
 // 4. a request that comes back as failed is logged as failed.
 
-import type { AlternativesRequest, BibleEntry, ChangeSpec, DocRef, DraftRequest, NotePlace, RewriteRequest, Settings } from '@shared/types'
+import type { AlternativesRequest, BibleEntry, ChangeSpec, DocRef, DraftRequest, NotePlace, Placement, RewriteRequest, Settings } from '@shared/types'
 import { requireBook, state } from './state'
 import { bibleStore, changeStore, diagramStore } from './stores'
 
@@ -46,18 +46,36 @@ export async function refLabelFor(ref: DocRef): Promise<string> {
   return `the ${ref.file} of “${await sceneTitle(ref.sceneId)}” (${ref.sceneId})`
 }
 
+/** The title of anything in the tree, by id. */
+async function titleOf(id: string): Promise<string> {
+  const tree = await requireBook().tree()
+  return (
+    tree.chapters.find((c) => c.id === id)?.title ??
+    tree.parts.find((p) => p.id === id)?.title ??
+    tree.chapters.flatMap((c) => c.scenes).find((s) => s.id === id)?.title ??
+    [...tree.notes, ...tree.manuscriptNotes, ...tree.chapters.flatMap((c) => c.notes), ...tree.parts.flatMap((p) => p.notes)].find((n) => n.id === id)?.title ??
+    id
+  )
+}
+
 /** Where a note is going, in words. */
 async function placeWords(place: NotePlace): Promise<string> {
-  if (place.where === 'notes') return place.folder && place.folder !== 'notes' ? `the Notes section, in ${place.folder.slice('notes/'.length)}` : 'the Notes section'
-  const where = place.chapterId ? `among the scenes of ${await chapterLabel(place.chapterId)}` : 'among the chapters'
+  if (place.where === 'notes') return place.folder && place.folder !== 'notes' ? `the Notes section, in the folder ${place.folder.slice('notes/'.length)}` : 'the Notes section'
+  const where = place.chapterId
+    ? `among the scenes of ${await chapterLabel(place.chapterId)}`
+    : place.partId
+      ? `among the chapters of the part “${await titleOf(place.partId)}” (${place.partId})`
+      : 'among the chapters'
   if (place.after === null) return `${where}, first`
-  const tree = await requireBook().tree()
-  const after =
-    tree.chapters.find((c) => c.id === place.after)?.title ??
-    tree.chapters.flatMap((c) => c.scenes).find((s) => s.id === place.after)?.title ??
-    [...tree.notes, ...tree.manuscriptNotes, ...tree.chapters.flatMap((c) => c.notes)].find((n) => n.id === place.after)?.title ??
-    place.after
-  return `${where}, after “${after}”`
+  return `${where}, after “${await titleOf(place.after)}”`
+}
+
+/** Where a chapter or part is going, in words. */
+async function placementWords(at: Placement): Promise<string> {
+  const where = at.parent === 'manuscript' ? 'the top of the manuscript' : `the part “${await titleOf(at.parent)}” (${at.parent})`
+  if (at.after === undefined) return `the end of ${where}`
+  if (at.after === null) return `the start of ${where}`
+  return `${where}, after “${await titleOf(at.after)}”`
 }
 
 async function chapterLabel(chapterId: string): Promise<string> {
@@ -72,6 +90,7 @@ const SETTING_WORDS: Partial<Record<keyof Settings, (v: never) => string>> = {
   blockingHelp: (v: Settings['blockingHelp']) => `how much Claude volunteers: ${v}`,
   reviewWhenSeen: (v: boolean) => `count a paragraph as reviewed once it has been on screen: ${onOff(v)}`,
   ghostText: (v: boolean) => `ghost text: ${onOff(v)}`,
+  webSearch: (v: boolean) => `the planner can search the web: ${onOff(v)}`,
   alternativesAhead: (v: boolean) => `prepare alternatives right after a draft: ${onOff(v)}`,
   settleSeconds: (v: number) => `work settles after ${v} seconds without typing`,
   scanIdleMinutes: (v: number) => `the whole-book scan runs after ${v} idle minutes`,
@@ -92,6 +111,7 @@ export const HANDLED: Record<string, ActionEntry> = {
   'settings:get': { quiet: READ },
   'settings:set': { log: (patch: Partial<Settings>) => (state.book ? settingsText(patch) : null) },
   'key:has': { quiet: READ },
+  'key:status': { quiet: READ },
   'key:set': { quiet: 'the API key is never logged' },
   'spend:get': { quiet: READ },
 
@@ -103,6 +123,16 @@ export const HANDLED: Record<string, ActionEntry> = {
   'book:import': { quiet: 'imported scenes are logged as new documents', flush: true },
   'book:get': { quiet: READ },
   'book:create-chapter': { quiet: 'the new chapter is logged as a new document', flush: true },
+  'book:create-part': { flush: true, log: async (title: string, at?: Placement) => `The author made a new part, “${title}”, at ${await placementWords(at ?? { parent: 'manuscript' })}.` },
+  'book:rename-part': { flush: true, log: async (id: string, title: string) => `The author renamed the part “${await titleOf(id)}” (${id}) to “${title}”.` },
+  'book:move-folder': { flush: true, log: async (id: string, at: Placement) => `The author moved ${(await requireBook().isPart(id)) ? 'the part' : 'the chapter'} “${await titleOf(id)}” (${id}) to ${await placementWords(at)}. Everything in it moved too, so its ids changed.` },
+  'book:create-note-folder': { flush: true, log: (name: string, parent?: string) => `The author made a notes folder, “${name}”${parent && parent !== 'notes' ? `, in ${parent}` : ''}.` },
+  'book:move-note-folder': {
+    flush: true,
+    log: (id: string, parent: string, name?: string) =>
+      name && parent === id.split('/').slice(0, -1).join('/') ? `The author renamed the notes folder ${id} to “${name}”.` : `The author moved the notes folder ${id} into ${parent}${name ? `, as “${name}”` : ''}.`
+  },
+  'book:remove-folder': { flush: true, log: (id: string) => `The author removed the empty folder ${id}.` },
   'book:create-scene': { quiet: 'the new scene is logged as a new document', flush: true },
   'book:rename-scene': { quiet: 'logged as an edit to the scene heading', flush: true },
   'book:create-note': { quiet: 'the new note is logged as a new document', flush: true },

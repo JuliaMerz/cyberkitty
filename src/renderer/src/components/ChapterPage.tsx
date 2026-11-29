@@ -2,7 +2,8 @@
 // summaries, and the way into chapter-scale changes.
 
 import { useEffect, useState } from 'react'
-import type { ChangeSpec, ChapterRef, DocRef, SceneSummary } from '@shared/types'
+import type { BookTree, ChangeSpec, ChapterRef, DocRef, Placement, SceneSummary } from '@shared/types'
+import { partPath, placementGroups } from '../places'
 import { useApp } from '../appContext'
 import { DocEditor } from './DocEditor'
 import { KeyBar, stepTo, useCounts } from './KeyBar'
@@ -11,7 +12,7 @@ import { NoteGlyph } from './Rail'
 
 const ck = window.ck
 
-export function ChapterPage({ chapter, onTree }: { chapter: ChapterRef; onTree: (t: Awaited<ReturnType<typeof ck.getBook>>) => void }): React.JSX.Element {
+export function ChapterPage({ chapter, tree, onTree }: { chapter: ChapterRef; tree: BookTree; onTree: (t: Awaited<ReturnType<typeof ck.getBook>>) => void }): React.JSX.Element {
   const app = useApp()
   const ref: DocRef = { kind: 'chapter', chapterId: chapter.id }
   const [tick, setTick] = useState(0)
@@ -45,6 +46,21 @@ export function ChapterPage({ chapter, onTree }: { chapter: ChapterRef; onTree: 
   }
 
   const words = chapter.scenes.reduce((n, s) => n + s.words, 0)
+  const part = tree.parts.find((p) => p.id === chapter.parent)
+  const moveGroups = placementGroups(tree, chapter.id, chapter.parent)
+
+  const [moveError, setMoveError] = useState<string | null>(null)
+  async function move(value: string): Promise<void> {
+    if (!value) return
+    setMoveError(null)
+    try {
+      const r = await ck.moveFolder(chapter.id, JSON.parse(value) as Placement)
+      onTree(r.tree)
+      app.navigate({ kind: 'chapter', chapterId: r.id })
+    } catch (err) {
+      setMoveError(err instanceof Error ? err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(err))
+    }
+  }
 
   async function addNote(): Promise<void> {
     const title = newNote?.trim()
@@ -79,6 +95,14 @@ export function ChapterPage({ chapter, onTree }: { chapter: ChapterRef; onTree: 
     <main className="page">
       <header className="page-header">
         <div className="crumbs">
+          {part && (
+            <>
+              <button className="crumb-parent linkish" onClick={() => app.navigate({ kind: 'part', id: part.id })}>
+                {partPath(tree, part.id)}
+              </button>
+              <span className="crumb-sep">/</span>
+            </>
+          )}
           <span className="crumb-parent">Chapter {chapter.number}</span>
           <span className="crumb-sep">/</span>
           <span className="crumb-current">{chapter.title}</span>
@@ -87,11 +111,28 @@ export function ChapterPage({ chapter, onTree }: { chapter: ChapterRef; onTree: 
           <span className="mono muted">
             {chapter.scenes.length} scene{chapter.scenes.length === 1 ? '' : 's'} · {words.toLocaleString()} words
           </span>
+          <select className="note-move" aria-label="Move this chapter" value="" onChange={(e) => void move(e.target.value)}>
+            <option value="">Move to…</option>
+            {moveGroups.map((g) => (
+              <optgroup key={g.group} label={g.group}>
+                {g.options.map((o) => (
+                  <option key={JSON.stringify(o.place)} value={JSON.stringify(o.place)}>
+                    {o.label}
+                  </option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
           <button className="btn" onClick={() => void ck.importMarkdownDialog(chapter.id).then((t) => t && onTree(t))}>
             Import Markdown
           </button>
         </div>
       </header>
+      {moveError && (
+        <div className="notice notice-error" role="alert">
+          {moveError}
+        </div>
+      )}
       <div className="chapter-body">
         <section className="chapter-intent">
           <div className="pane-label">

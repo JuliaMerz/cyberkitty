@@ -24,7 +24,12 @@ export interface UsageLike {
   cache_creation_input_tokens?: number | null
   /** Cache writes by lifetime: 5-minute writes cost 1.25x input, 1-hour writes 2x. */
   cache_creation?: { ephemeral_5m_input_tokens?: number | null; ephemeral_1h_input_tokens?: number | null } | null
+  /** Web searches cost $10 per 1,000 on top of tokens; reading a page costs only its tokens. */
+  server_tool_use?: { web_search_requests?: number | null } | null
 }
+
+/** Dollars per web search. */
+export const WEB_SEARCH_USD = 0.01
 
 /** Prompt tokens by how they were billed: uncached, read from cache, written to it. */
 export function promptTokens(u: UsageLike): { uncached: number; cacheRead: number; cacheWrite: number } {
@@ -43,7 +48,8 @@ export function costUsd(model: string, u: UsageLike): number {
       (u.cache_read_input_tokens ?? 0) * p.cacheRead +
       fiveMin * p.input * 1.25 +
       oneHour * p.input * 2) /
-    m
+      m +
+    (u.server_tool_use?.web_search_requests ?? 0) * WEB_SEARCH_USD
   )
 }
 

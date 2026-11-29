@@ -27,10 +27,12 @@ const shots = process.env.SHOTS || fs.mkdtempSync(path.join(os.tmpdir(), 'ck-sho
   fs.cpSync(path.join(app, 'resources/sample-book'), book, { recursive: true })
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'ck-userdata-'))
   const exports = fs.mkdtempSync(path.join(os.tmpdir(), 'ck-export-'))
+  // No key from the environment, so Settings shows only what was saved there.
+  const launchEnv = { ...process.env, ANTHROPIC_API_KEY: '', CYBERKITTY_BOOK: book, CYBERKITTY_FAKE_WRITER: '1', CYBERKITTY_EXPORT_DIR: exports }
   const el = await _electron.launch({
     executablePath: require(path.join(app, 'node_modules/electron')),
     args: [app, '--no-sandbox', `--user-data-dir=${userData}`],
-    env: { ...process.env, CYBERKITTY_BOOK: book, CYBERKITTY_FAKE_WRITER: '1', CYBERKITTY_EXPORT_DIR: exports }
+    env: launchEnv
   })
   const win = await el.firstWindow()
   const errors = []
@@ -275,6 +277,72 @@ const shots = process.env.SHOTS || fs.mkdtempSync(path.join(os.tmpdir(), 'ck-sho
   await win.fill('.modal input', 'The Island')
   await win.keyboard.press('Enter')
   await win.waitForSelector('.rail-chapter.current:has-text("The Island")')
+
+  // Folders in the Notes section, at any depth; a note made in one lands in it on disk.
+  await win.locator('.rail-notes .rail-new', { hasText: 'New folder' }).click()
+  await win.fill('.rail-notes .rail-input', 'Research')
+  await win.keyboard.press('Enter')
+  await win.waitForSelector('.crumb-current:has-text("Research")')
+  await win.click('button:has-text("New folder here")')
+  await win.fill('input[aria-label="New folder here"]', 'Places')
+  await win.keyboard.press('Enter')
+  await win.waitForSelector('.crumb-current:has-text("Places")')
+  await win.click('button:has-text("New note here")')
+  await win.fill('input[aria-label="New note here"]', 'The harbour')
+  await win.keyboard.press('Enter')
+  await win.waitForSelector('.crumb-current:has-text("The harbour")')
+  await win.locator('.single-pane .cm-content').click()
+  await win.keyboard.press('Control+End')
+  await win.keyboard.type('Stone quay, one crane.')
+  const harbour = path.join(book, 'notes/Research/Places/the-harbour.md')
+  await waitFor(() => fs.existsSync(harbour) && fs.readFileSync(harbour, 'utf8').includes('one crane'), 'the note is in its folder on disk')
+  await win.waitForSelector('.rail-notes .rail-folder .rail-folder .rail-note:has-text("The harbour")')
+  await win.screenshot({ path: path.join(shots, '15-notes-folders.png') })
+  // Move Places up to the top of the Notes section; its note goes with it.
+  await win.locator('.rail-notes .rail-folder-title', { hasText: 'Places' }).click()
+  await win.selectOption('.note-move[aria-label="Move this folder"]', JSON.stringify('notes'))
+  const moved = path.join(book, 'notes/Places/the-harbour.md')
+  await waitFor(() => fs.existsSync(moved), 'the folder moved with its note')
+  assert.ok(!fs.existsSync(path.join(book, 'notes/Research/Places')))
+  assert.match(fs.readFileSync(moved, 'utf8'), /one crane/)
+  await win.waitForSelector('.page-hint:has-text("notes/Places")')
+
+  // A part: a folder of chapters. The Island moves into it, files and all.
+  await win.locator('.rail-manuscript .rail-new', { hasText: 'New part' }).click()
+  await win.fill('.rail-manuscript .rail-input', 'Part Two')
+  await win.keyboard.press('Enter')
+  await win.waitForSelector('.crumb-current:has-text("Part Two")')
+  const partId = 'manuscript/03-part-two'
+  assert.equal(fs.readFileSync(path.join(book, partId, 'part.md'), 'utf8'), '# Part Two\n')
+  await win.locator('.rail-manuscript .rail-chapter-title', { hasText: 'The Island' }).click()
+  await win.selectOption('.note-move[aria-label="Move this chapter"]', JSON.stringify({ parent: partId, after: null }))
+  await waitFor(() => fs.existsSync(path.join(book, partId, '01-the-island/chapter.md')), 'the chapter folder moved into the part')
+  assert.ok(!fs.existsSync(path.join(book, 'manuscript/02-the-island')))
+  await win.waitForSelector('.rail-part .rail-chapter.current:has-text("The Island")')
+  await win.waitForSelector('.crumbs:has-text("Part Two")')
+  await win.locator('.rail-part-row .rail-folder-title').click()
+  await win.waitForSelector('.scene-card:has-text("The Island")')
+  await win.screenshot({ path: path.join(shots, '16-part.png') })
+
+  // The web: the planner searches, says so in the chat, and lists the pages it used.
+  await win.fill('.chat-compose textarea', 'Can you search the web for ferry timetables in the 1920s?')
+  await win.keyboard.press('Enter')
+  await win.waitForSelector('.chat-activity:has-text("searched the web")', { timeout: 10000 })
+  await win.waitForSelector('.chat-sources a:has-text("Ferry timetables")', { timeout: 10000 })
+  await win.screenshot({ path: path.join(shots, '17-web-sources.png') })
+  const savedChat = JSON.parse(fs.readFileSync(path.join(book, '.cyberkitty/chat.json'), 'utf8'))
+  const withSources = savedChat.filter((e) => e.sources && e.sources.length)
+  assert.equal(withSources.at(-1)?.sources[0].url, 'https://example.com/ferry-timetables', 'the sources are kept with the reply')
+
+  // The key: saved through Settings. Whether it stays is checked after a restart, below.
+  await win.click('.rail-foot .rail-row:has-text("Settings")')
+  await win.fill('input[aria-label="Anthropic API key"]', 'sk-ant-e2e-test-key-WXYZ')
+  await win.click('button:has-text("Save key")')
+  await win.waitForSelector('[data-testid="key-status"] .mono:has-text("WXYZ")')
+  const keyLine = await win.locator('[data-testid="key-status"]').textContent()
+  const keychain = keyLine.includes('is saved on this computer')
+  assert.ok(keychain || keyLine.includes('until CyberKitty closes'), `key status: ${keyLine}`)
+  await win.screenshot({ path: path.join(shots, '18-key-saved.png') })
   // Export: the manuscript, the notes and the bible, each as one Markdown file.
   await menuClick('Manuscript…')
   await menuClick('Notes and Planning…')
@@ -318,6 +386,24 @@ const shots = process.env.SHOTS || fs.mkdtempSync(path.join(os.tmpdir(), 'ck-sho
 
   assert.deepEqual(errors, [])
   await el.close()
+
+  // Start again with the same app data: a key the keychain saved is still there.
+  const el2 = await _electron.launch({
+    executablePath: require(path.join(app, 'node_modules/electron')),
+    args: [app, '--no-sandbox', `--user-data-dir=${userData}`],
+    env: { ...launchEnv }
+  })
+  const win2 = await el2.firstWindow()
+  await win2.setViewportSize({ width: 1440, height: 900 })
+  await win2.waitForSelector('.rail-foot')
+  await win2.click('.rail-foot .rail-row:has-text("Settings")')
+  await win2.waitForSelector('[data-testid="key-status"]')
+  const keyAfter = await win2.locator('[data-testid="key-status"]').textContent()
+  if (keychain) assert.match(keyAfter, /A key ending in …WXYZ is saved on this computer/)
+  else assert.match(keyAfter, /No key yet/)
+  await win2.screenshot({ path: path.join(shots, '19-key-after-restart.png') })
+  await el2.close()
+  console.log(keychain ? 'the key was kept across a restart' : 'no keychain on this machine: the key was kept for the session only, and said so')
   console.log(`e2e ok · screenshots in ${shots}`)
 })().catch((e) => {
   console.error(e)

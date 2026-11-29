@@ -8,6 +8,7 @@ import { SettingsPage } from './components/SettingsPage'
 import { DocPage } from './components/DocPage'
 import { ChapterPage } from './components/ChapterPage'
 import { NotePage } from './components/NotePage'
+import { FolderPage, PartPage } from './components/FolderPages'
 import { BiblePage, TimelinePage } from './components/BiblePage'
 import { AlertsPage } from './components/AlertsPage'
 import { ChangePage } from './components/ChangePage'
@@ -40,7 +41,7 @@ function store(key: string, value: unknown): void {
 }
 
 export function allNotes(tree: BookTree): NoteRef[] {
-  return [...tree.notes, ...tree.manuscriptNotes, ...tree.chapters.flatMap((c) => c.notes)]
+  return [...tree.notes, ...tree.manuscriptNotes, ...tree.parts.flatMap((p) => p.notes), ...tree.chapters.flatMap((c) => c.notes)]
 }
 
 /** Where File > New Note puts a note: after the scene or note the author is on, or in the Notes section. */
@@ -217,11 +218,22 @@ export function App(): React.JSX.Element {
     setTree(null)
   }
 
-  async function newChapter(title: string): Promise<void> {
-    const t = await ck.createChapter(title)
-    setTree(t)
-    const c = t.chapters.at(-1)
-    if (c) setRoute({ kind: 'chapter', chapterId: c.id })
+  async function newChapter(title: string, partId?: string): Promise<void> {
+    const r = await ck.createChapter(title, partId ? { parent: partId } : undefined)
+    setTree(r.tree)
+    setRoute({ kind: 'chapter', chapterId: r.chapterId })
+  }
+
+  async function newPart(title: string): Promise<void> {
+    const r = await ck.createPart(title)
+    setTree(r.tree)
+    setRoute({ kind: 'part', id: r.partId })
+  }
+
+  async function newNoteFolder(name: string, parent?: string): Promise<void> {
+    const r = await ck.createNoteFolder(name, parent)
+    setTree(r.tree)
+    setRoute({ kind: 'folder', id: r.id })
   }
 
   async function newScene(chapterId: string, title: string): Promise<void> {
@@ -283,11 +295,15 @@ export function App(): React.JSX.Element {
       />
     )
   } else if (route?.kind === 'chapter' && tree.chapters.some((c) => c.id === route.chapterId)) {
-    page = <ChapterPage key={route.chapterId} chapter={tree.chapters.find((c) => c.id === route.chapterId)!} onTree={(t) => t && setTree(t)} />
+    page = <ChapterPage key={route.chapterId} chapter={tree.chapters.find((c) => c.id === route.chapterId)!} tree={tree} onTree={(t) => t && setTree(t)} />
   } else if (route?.kind === 'page') {
     page = <DocPage key={route.name} name={route.name} reveal={reveal} />
   } else if (route?.kind === 'note' && allNotes(tree).some((n) => n.id === route.id)) {
     page = <NotePage key={route.id} note={allNotes(tree).find((n) => n.id === route.id)!} tree={tree} reveal={reveal} onTree={setTree} />
+  } else if (route?.kind === 'part' && tree.parts.some((p) => p.id === route.id)) {
+    page = <PartPage key={route.id} partId={route.id} tree={tree} onTree={setTree} />
+  } else if (route?.kind === 'folder' && tree.noteFolders.includes(route.id)) {
+    page = <FolderPage key={route.id} folderId={route.id} tree={tree} onTree={setTree} />
   } else if (route?.kind === 'bible') {
     page = <BiblePage focusId={route.id} />
   } else if (route?.kind === 'timeline') {
@@ -312,9 +328,13 @@ export function App(): React.JSX.Element {
 
   // Pages without an editor still tell the chat where the author is.
   const pagePlace: Place | null =
-    route && route.kind !== 'scene' && route.kind !== 'page' && route.kind !== 'chapter' && route.kind !== 'note'
-      ? { label: route.kind === 'bible' ? 'Story bible' : route.kind[0].toUpperCase() + route.kind.slice(1), page: route.kind === 'diagrams' ? 'diagrams' : route.kind }
-      : null
+    route?.kind === 'part'
+      ? { label: `the part “${tree.parts.find((p) => p.id === route.id)?.title ?? route.id}”`, page: 'part', folderId: route.id }
+      : route?.kind === 'folder'
+        ? { label: `the notes folder “${route.id.split('/').pop()}”`, page: 'folder', folderId: route.id }
+        : route && route.kind !== 'scene' && route.kind !== 'page' && route.kind !== 'chapter' && route.kind !== 'note'
+          ? { label: route.kind === 'bible' ? 'Story bible' : route.kind[0].toUpperCase() + route.kind.slice(1), page: route.kind === 'diagrams' ? 'diagrams' : route.kind }
+          : null
 
   return (
     <AppCtx.Provider value={api}>
@@ -329,7 +349,9 @@ export function App(): React.JSX.Element {
             setReveal(null)
             setRoute(r)
           }}
-          onNewChapter={(title) => void newChapter(title)}
+          onNewChapter={(title, partId) => void newChapter(title, partId)}
+          onNewPart={(title) => void newPart(title)}
+          onNewNoteFolder={(name, parent) => void newNoteFolder(name, parent)}
           onNewScene={(chapterId, title) => void newScene(chapterId, title)}
           onNewNote={(title, place) => void newNote(title, place)}
           onNewBook={() => void ck.createBookDialog().then(opened)}

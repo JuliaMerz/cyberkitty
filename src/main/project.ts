@@ -10,7 +10,9 @@
 //   manuscript/01-the-harbor/01-arrival.notes.md  the scratchpad
 //   manuscript/01-the-harbor/01n-a-thought.note.md a note woven in after that scene (see shared/order.ts)
 //   manuscript/01n-between.note.md            a note between chapters 1 and 2
-//   notes/**/*.md                             the Notes section: the author's scratch notes, folders as groups
+//   manuscript/02-part-two/part.md            a part: a folder of chapters, its title in part.md
+//   manuscript/02-part-two/01-the-storm/…     a chapter in that part (parts can hold parts)
+//   notes/**/*.md                             the Notes section: the author's scratch notes, in folders at any depth
 //   .cyberkitty/scenes/01-the-harbor/01-arrival.json   sidecar for both scene files
 //   .cyberkitty/docs/<page>.json              sidecars for pages and chapters
 //   .cyberkitty/docs/notes/<note path>.json   sidecars for notes
@@ -23,12 +25,21 @@ import { healMarks } from '@shared/anchors'
 import { firstHeading, humanize, slugify } from '@shared/notes'
 import { byName, keyBetween } from '@shared/order'
 import { STYLE_TEMPLATE } from '@shared/style'
-import { NOTE_EXT, NOTES_DIR, type BookTree, type ChapterRef, type DocContent, type DocRef, type MarkRecord, type NotePlace, type NoteRef, type PageName, type SceneFile, type SceneRef, type Sidecar } from '@shared/types'
+import { NOTE_EXT, NOTES_DIR, type BookTree, type ChapterRef, type DocContent, type DocRef, type MarkRecord, type NotePlace, type NoteRef, type PageName, type PartRef, type Placement, type SceneFile, type SceneRef, type Sidecar } from '@shared/types'
 
 export const MANUSCRIPT = 'manuscript'
 export const META = '.cyberkitty'
 
 const NOTES_EXT = '.notes.md'
+/** The file that makes a manuscript folder a part, and holds its title. */
+export const PART_FILE = 'part.md'
+
+/** A folder of the manuscript and what it is: a part holds chapters (and parts); a chapter holds scenes. */
+interface Folder {
+  id: string
+  kind: 'part' | 'chapter'
+  parent: string
+}
 
 /** Called after any document's marks are written. */
 export const markListeners = new Set<(book: Book, ref: DocRef, marks: MarkRecord[]) => void>()
@@ -58,7 +69,13 @@ export function isNoteId(id: string): boolean {
   const parts = id.split('/')
   if (parts.some((p) => !p || p === '.' || p === '..' || p.startsWith('.')) || !id.endsWith('.md')) return false
   if (parts[0] === NOTES_DIR) return parts.length >= 2
-  return parts[0] === MANUSCRIPT && id.endsWith(NOTE_EXT) && (parts.length === 2 || parts.length === 3)
+  return parts[0] === MANUSCRIPT && id.endsWith(NOTE_EXT) && parts.length >= 2
+}
+
+/** Whether a path is a folder of the Notes section (notes/…), the section itself left out. */
+export function isNoteFolder(id: string): boolean {
+  const parts = id.split('/')
+  return parts[0] === NOTES_DIR && parts.length >= 2 && !parts.some((p) => !p || p === '.' || p === '..' || p.startsWith('.'))
 }
 
 /** The folder a note is in. */
@@ -147,11 +164,52 @@ export class Book {
     return out
   }
 
+  /**
+   * The manuscript's folders in reading order, depth first. A folder is a part
+   * when it has a part.md, or when it holds only folders (and notes); anything
+   * else is a chapter, so a folder made outside the app reads the way it looks.
+   */
+  async folders(): Promise<Folder[]> {
+    const out: Folder[] = []
+    const walk = async (dir: string): Promise<void> => {
+      const subs = (await listDir(this.abs(dir))).filter((d) => d.isDirectory() && !d.name.startsWith('.')).sort((a, b) => byName(a.name, b.name))
+      for (const d of subs) {
+        const id = `${dir}/${d.name}`
+        const inside = (await listDir(this.abs(id))).filter((e) => !e.name.startsWith('.'))
+        const files = inside.filter((e) => e.isFile()).map((e) => e.name)
+        const chapterish = files.some((f) => f === 'chapter.md' || (f.endsWith('.md') && !f.endsWith(NOTE_EXT) && f !== PART_FILE))
+        const part = files.includes(PART_FILE) || (!chapterish && inside.some((e) => e.isDirectory()))
+        out.push({ id, kind: part ? 'part' : 'chapter', parent: dir })
+        if (part) await walk(id)
+      }
+    }
+    await walk(MANUSCRIPT)
+    return out
+  }
+
   private async chapterDirs(): Promise<string[]> {
-    return (await listDir(this.abs(MANUSCRIPT)))
-      .filter((d) => d.isDirectory())
-      .map((d) => `${MANUSCRIPT}/${d.name}`)
-      .sort()
+    return (await this.folders()).filter((f) => f.kind === 'chapter').map((f) => f.id)
+  }
+
+  async isChapter(id: string): Promise<boolean> {
+    return (await this.chapterDirs()).includes(id)
+  }
+
+  async isPart(id: string): Promise<boolean> {
+    return (await this.folders()).some((f) => f.id === id && f.kind === 'part')
+  }
+
+  /** Every folder of the Notes section, empty ones too, in order. */
+  async noteFolders(): Promise<string[]> {
+    const out: string[] = []
+    const walk = async (dir: string): Promise<void> => {
+      for (const d of (await listDir(this.abs(dir))).filter((e) => e.isDirectory() && !e.name.startsWith('.')).sort((a, b) => byName(a.name, b.name))) {
+        out.push(`${dir}/${d.name}`)
+        await walk(`${dir}/${d.name}`)
+      }
+    }
+    await walk(NOTES_DIR)
+    return out
   }
 
   private async sceneStems(chapterId: string): Promise<string[]> {
@@ -174,7 +232,7 @@ export class Book {
       for (const e of entries) if (e.isDirectory()) await walk(`${dir}/${e.name}`)
     }
     await walk(NOTES_DIR)
-    for (const dir of [MANUSCRIPT, ...(await this.chapterDirs())]) {
+    for (const dir of [MANUSCRIPT, ...(await this.folders()).map((f) => f.id)]) {
       for (const e of await listDir(this.abs(dir))) if (e.isFile() && e.name.endsWith(NOTE_EXT)) ids.push(`${dir}/${e.name}`)
     }
     const out: NoteText[] = []
@@ -191,23 +249,38 @@ export class Book {
     return text === null ? null : { id, title: noteTitle(id, text), folder: noteFolder(id), text }
   }
 
-  /** What sits in a manuscript folder, in reading order: chapters or scenes, and notes, by name. */
-  private async orderIn(folder: string, notes?: NoteText[]): Promise<Array<{ id: string; name: string }>> {
+  /** What sits in a manuscript folder, in reading order: parts, chapters or scenes, and notes, by name. */
+  private async orderIn(folder: string, notes?: NoteText[], folders?: Folder[]): Promise<Array<{ id: string; name: string }>> {
     const all = notes ?? (await this.notes())
-    const items =
-      folder === MANUSCRIPT
-        ? (await this.chapterDirs()).map((id) => ({ id, name: id.slice(MANUSCRIPT.length + 1) }))
-        : (await this.sceneStems(folder)).map((stem) => ({ id: `${folder}/${stem}`, name: stem }))
+    const dirs = folders ?? (await this.folders())
+    const isChapter = dirs.some((f) => f.id === folder && f.kind === 'chapter')
+    const items = isChapter
+      ? (await this.sceneStems(folder)).map((stem) => ({ id: `${folder}/${stem}`, name: stem }))
+      : dirs.filter((f) => f.parent === folder).map((f) => ({ id: f.id, name: f.id.slice(folder.length + 1) }))
     for (const n of all) if (n.folder === folder) items.push({ id: n.id, name: n.id.slice(folder.length + 1, -NOTE_EXT.length) })
     return items.sort((a, b) => byName(a.name, b.name))
   }
 
   async tree(): Promise<BookTree> {
     const chapters: ChapterRef[] = []
+    const parts: PartRef[] = []
     const scenes = await this.scenes()
     const notes = await this.notes()
+    const folders = await this.folders()
     const noteRef = (n: NoteText): NoteRef => ({ id: n.id, title: n.title, folder: n.folder, words: countWords(stripHeading(n.text)) })
-    for (const dir of await this.chapterDirs()) {
+    for (const f of folders) {
+      const base = f.id.slice(f.parent.length + 1)
+      if (f.kind === 'part') {
+        parts.push({
+          id: f.id,
+          title: firstHeading(await readOrNull(this.abs(`${f.id}/${PART_FILE}`))) ?? humanize(base),
+          parent: f.parent,
+          order: (await this.orderIn(f.id, notes, folders)).map((x) => x.id),
+          notes: notes.filter((n) => n.folder === f.id).map(noteRef)
+        })
+        continue
+      }
+      const dir = f.id
       const chapterMd = await readOrNull(this.abs(`${dir}/chapter.md`))
       const refs: SceneRef[] = []
       for (const s of scenes.filter((x) => x.chapterId === dir)) {
@@ -225,25 +298,48 @@ export class Book {
           words: countWords(body)
         })
       }
-      const base = dir.slice(MANUSCRIPT.length + 1)
       chapters.push({
         id: dir,
-        number: parseInt(base, 10) || chapters.length + 1,
+        number: chapters.length + 1,
         title: firstHeading(chapterMd) ?? humanize(base),
+        parent: f.parent,
         scenes: refs,
         notes: notes.filter((n) => n.folder === dir).map(noteRef),
-        order: (await this.orderIn(dir, notes)).map((x) => x.id)
+        order: (await this.orderIn(dir, notes, folders)).map((x) => x.id)
       })
     }
     return {
       root: this.root,
       title: await this.title(),
       chapters,
+      parts,
       notes: notes.filter((n) => n.folder === NOTES_DIR || n.folder.startsWith(`${NOTES_DIR}/`)).map(noteRef),
+      noteFolders: await this.noteFolders(),
       manuscriptNotes: notes.filter((n) => n.folder === MANUSCRIPT).map(noteRef),
-      order: (await this.orderIn(MANUSCRIPT, notes)).map((x) => x.id),
+      order: (await this.orderIn(MANUSCRIPT, notes, folders)).map((x) => x.id),
       openAlerts: 0,
       divergedOutline: 0
+    }
+  }
+
+  /**
+   * The name prefix for something new in a manuscript folder: the next number
+   * at the end, or a key that sorts between its neighbours (see order.ts).
+   */
+  private async slotKey(folder: string, after: string | null | undefined, self?: string): Promise<string> {
+    const items = (await this.orderIn(folder)).filter((x) => x.id !== self)
+    // An empty folder starts at 01, as if the item were appended.
+    if (after === undefined || !items.length) return pad(Math.max(0, ...items.map((x) => parseInt(x.name, 10) || 0)) + 1)
+    const at = after === null ? -1 : items.findIndex((x) => x.id === after)
+    const i = at === -1 && after !== null ? items.length - 1 : at
+    return keyBetween(items[i]?.name ?? null, items[i + 1]?.name ?? null)
+  }
+
+  /** A free name in a folder: the base, or the base with -2, -3… */
+  private async freeName(folder: string, base: (n: number) => string, taken: (id: string) => Promise<boolean>, self?: string): Promise<string> {
+    for (let i = 1; ; i++) {
+      const id = `${folder}/${base(i)}`
+      if (id === self || !(await taken(id))) return id
     }
   }
 
@@ -255,12 +351,9 @@ export class Book {
       folder = place.folder && (place.folder === NOTES_DIR || place.folder.startsWith(`${NOTES_DIR}/`)) ? place.folder : NOTES_DIR
       name = (i) => `${slug}${i > 1 ? `-${i}` : ''}.md`
     } else {
-      folder = place.chapterId ?? MANUSCRIPT
-      if (folder !== MANUSCRIPT && !(await this.chapterDirs()).includes(folder)) throw new Error(`No such chapter: ${folder}`)
-      const items = (await this.orderIn(folder)).filter((x) => x.id !== self)
-      const at = place.after === null ? -1 : items.findIndex((x) => x.id === place.after)
-      const i = at === -1 && place.after !== null ? items.length - 1 : at
-      const key = keyBetween(items[i]?.name ?? null, items[i + 1]?.name ?? null)
+      folder = place.chapterId ?? place.partId ?? MANUSCRIPT
+      if (folder !== MANUSCRIPT && !(await this.folders()).some((f) => f.id === folder)) throw new Error(`No such chapter or part: ${folder}`)
+      const key = await this.slotKey(folder, place.after, self)
       name = (n) => `${key}-${slug}${n > 1 ? `-${n}` : ''}${NOTE_EXT}`
     }
     for (let i = 1; ; i++) {
@@ -287,7 +380,7 @@ export class Book {
   /** A note in a chapter becomes the notes file of a new scene, in the same place. */
   async noteToScene(id: string): Promise<string> {
     const folder = noteFolder(id)
-    if (!isNoteId(id) || !id.endsWith(NOTE_EXT) || !folder.startsWith(`${MANUSCRIPT}/`)) throw new Error('Only a note inside a chapter can become a scene. Move it into a chapter first.')
+    if (!isNoteId(id) || !id.endsWith(NOTE_EXT) || !(await this.isChapter(folder))) throw new Error('Only a note inside a chapter can become a scene. Move it into a chapter first.')
     const sceneId = id.slice(0, -NOTE_EXT.length)
     if ((await exists(this.scenePath(sceneId, 'notes'))) || (await exists(this.scenePath(sceneId, 'prose')))) throw new Error('A scene with that name already exists.')
     await this.renameDoc({ kind: 'note', id }, { kind: 'scene', sceneId, file: 'notes' })
@@ -331,20 +424,110 @@ export class Book {
     } else await fs.rm(this.sidecarPath(from), { force: true })
   }
 
-  async createChapter(title: string): Promise<string> {
-    // After everything in the manuscript, notes between chapters included.
-    const n = Math.max(0, ...(await this.orderIn(MANUSCRIPT)).map((x) => parseInt(x.name, 10) || 0)) + 1
-    const id = `${MANUSCRIPT}/${pad(n)}-${slugify(title)}`
+  /** A new chapter, at the end of the manuscript or of a part, or after a given item. */
+  async createChapter(title: string, at: Placement = { parent: MANUSCRIPT }): Promise<string> {
+    await this.requireContainer(at.parent)
+    const key = await this.slotKey(at.parent, at.after)
+    const id = await this.freeName(at.parent, (i) => `${key}-${slugify(title)}${i > 1 ? `-${i}` : ''}`, (x) => exists(this.abs(x)))
     await fs.mkdir(this.abs(id), { recursive: true })
-    await fs.writeFile(this.abs(`${id}/chapter.md`), `# ${title}\n\n`)
+    await atomicWrite(this.abs(`${id}/chapter.md`), `# ${title}\n\n`)
     return id
   }
 
-  async createScene(chapterId: string, title: string, notes?: string, prose?: string): Promise<string> {
-    // After everything in the chapter, notes included.
-    const n = Math.max(0, ...(await this.orderIn(chapterId)).map((x) => parseInt(x.name, 10) || 0)) + 1
-    let id = `${chapterId}/${pad(n)}-${slugify(title)}`
-    for (let i = 2; await exists(this.scenePath(id, 'notes')); i++) id = `${chapterId}/${pad(n)}-${slugify(title)}-${i}`
+  /** A new part: a folder for chapters, with its title in part.md. */
+  async createPart(title: string, at: Placement = { parent: MANUSCRIPT }): Promise<string> {
+    await this.requireContainer(at.parent)
+    const key = await this.slotKey(at.parent, at.after)
+    const id = await this.freeName(at.parent, (i) => `${key}-${slugify(title)}${i > 1 ? `-${i}` : ''}`, (x) => exists(this.abs(x)))
+    await fs.mkdir(this.abs(id), { recursive: true })
+    await atomicWrite(this.abs(`${id}/${PART_FILE}`), `# ${title}\n`)
+    return id
+  }
+
+  async renamePart(id: string, title: string): Promise<void> {
+    if (!(await this.isPart(id))) throw new Error(`No such part: ${id}`)
+    const p = this.abs(`${id}/${PART_FILE}`)
+    const text = await readOrNull(p)
+    await atomicWrite(p, text && /^#\s+.*$/m.test(text) ? text.replace(/^#\s+.*$/m, `# ${title}`) : `# ${title}\n${text ? `\n${text}` : ''}`)
+  }
+
+  private async requireContainer(folder: string): Promise<void> {
+    if (folder !== MANUSCRIPT && !(await this.isPart(folder))) throw new Error(`No such part: ${folder}`)
+  }
+
+  /** Move a chapter or a part to another place in the manuscript. Its scenes and notes go with it; returns its new id. */
+  async moveManuscriptFolder(id: string, at: Placement): Promise<string> {
+    const folders = await this.folders()
+    const self = folders.find((f) => f.id === id)
+    if (!self) throw new Error(`No such chapter or part: ${id}`)
+    await this.requireContainer(at.parent)
+    if (at.parent === id || at.parent.startsWith(`${id}/`)) throw new Error('A part cannot go inside itself.')
+    const key = await this.slotKey(at.parent, at.after, id)
+    const slug = (id.split('/').pop() ?? '').replace(/^\d+[a-z]*-/, '') || 'untitled'
+    const to = await this.freeName(at.parent, (i) => `${key}-${slug}${i > 1 ? `-${i}` : ''}`, (x) => exists(this.abs(x)), id)
+    if (to === id) return id
+    await this.moveFolder(id, to)
+    return to
+  }
+
+  /** A new folder in the Notes section. */
+  async createNoteFolder(name: string, parent: string = NOTES_DIR): Promise<string> {
+    if (parent !== NOTES_DIR && !isNoteFolder(parent)) throw new Error(`Not a notes folder: ${parent}`)
+    const id = await this.freeName(parent, (i) => `${folderName(name)}${i > 1 ? ` ${i}` : ''}`, (x) => exists(this.abs(x)))
+    await fs.mkdir(this.abs(id), { recursive: true })
+    return id
+  }
+
+  /** Rename a notes folder, or move it into another one. Its notes go with it; returns its new id. */
+  async moveNoteFolder(id: string, parent: string, name?: string): Promise<string> {
+    if (!isNoteFolder(id) || !(await exists(this.abs(id)))) throw new Error(`No such folder: ${id}`)
+    if (parent !== NOTES_DIR && !isNoteFolder(parent)) throw new Error(`Not a notes folder: ${parent}`)
+    if (parent === id || parent.startsWith(`${id}/`)) throw new Error('A folder cannot go inside itself.')
+    const base = name ? folderName(name) : (id.split('/').pop() ?? 'folder')
+    const to = await this.freeName(parent, (i) => `${base}${i > 1 ? ` ${i}` : ''}`, (x) => exists(this.abs(x)), id)
+    if (to === id) return id
+    await this.moveFolder(id, to)
+    return to
+  }
+
+  /** Remove an empty folder: a notes folder or a part with nothing in it. */
+  async removeEmptyFolder(id: string): Promise<void> {
+    const inNotes = isNoteFolder(id)
+    if (!inNotes && !(await this.isPart(id))) throw new Error(`Not a folder that can be removed: ${id}`)
+    const left = (await listDir(this.abs(id))).filter((e) => !(e.isFile() && e.name === PART_FILE) && !e.name.startsWith('.'))
+    if (left.length) throw new Error('This folder is not empty. Move what is in it first.')
+    await fs.rm(this.abs(id), { recursive: true, force: true })
+  }
+
+  /**
+   * Rename a folder and carry everything CyberKitty keeps about what is in it:
+   * scene, chapter and note sidecars. Ids elsewhere (chat, alerts, the bible)
+   * are the caller's to rewrite, through the stores.
+   */
+  private async moveFolder(from: string, to: string): Promise<void> {
+    await fs.mkdir(path.dirname(this.abs(to)), { recursive: true })
+    await fs.rename(this.abs(from), this.abs(to))
+    const moves: Array<[string, string]> = []
+    if (from.startsWith(`${MANUSCRIPT}/`)) {
+      const a = path.relative(MANUSCRIPT, from)
+      const b = path.relative(MANUSCRIPT, to)
+      moves.push([path.join(META, 'scenes', a), path.join(META, 'scenes', b)])
+      moves.push([path.join(META, 'docs', 'chapters', a), path.join(META, 'docs', 'chapters', b)])
+      moves.push([path.join(META, 'docs', 'chapters', `${a}.json`), path.join(META, 'docs', 'chapters', `${b}.json`)])
+    }
+    moves.push([path.join(META, 'docs', 'notes', from), path.join(META, 'docs', 'notes', to)])
+    for (const [a, b] of moves) {
+      if (!(await exists(this.abs(a)))) continue
+      await fs.mkdir(path.dirname(this.abs(b)), { recursive: true })
+      await fs.rename(this.abs(a), this.abs(b))
+    }
+  }
+
+  async createScene(chapterId: string, title: string, notes?: string, prose?: string, after?: string | null): Promise<string> {
+    if (!(await this.isChapter(chapterId))) throw new Error(`No such chapter: ${chapterId}`)
+    // After everything in the chapter, notes included, unless told where.
+    const key = await this.slotKey(chapterId, after)
+    const id = await this.freeName(chapterId, (i) => `${key}-${slugify(title)}${i > 1 ? `-${i}` : ''}`, async (x) => (await exists(this.scenePath(x, 'notes'))) || (await exists(this.scenePath(x, 'prose'))))
     // A new scene starts as notes only: a scene not drafted yet.
     await atomicWrite(this.scenePath(id, 'notes'), notes ?? `# ${title}\n\n`)
     if (prose !== undefined) await atomicWrite(this.scenePath(id, 'prose'), prose)
@@ -422,6 +605,7 @@ export class Book {
     if (!rel.includes('/') && rel.endsWith('.md')) return { kind: 'page', name: rel as PageName }
     if (isNoteId(rel)) return { kind: 'note', id: rel }
     if (!rel.startsWith(MANUSCRIPT + '/')) return null
+    if (rel.endsWith(`/${PART_FILE}`)) return null
     if (rel.endsWith('/chapter.md')) return { kind: 'chapter', chapterId: rel.slice(0, -'/chapter.md'.length) }
     if (rel.endsWith(NOTES_EXT)) return { kind: 'scene', sceneId: rel.slice(0, -NOTES_EXT.length), file: 'notes' }
     if (rel.endsWith('.md')) return { kind: 'scene', sceneId: rel.slice(0, -3), file: 'prose' }
@@ -457,6 +641,11 @@ export function countWords(text: string): number {
 
 function pad(n: number): string {
   return String(n).padStart(2, '0')
+}
+
+/** A folder name for the Notes section: the author's words, without characters a file system refuses. */
+function folderName(name: string): string {
+  return name.replace(/[\\/:*?"<>|]/g, ' ').replace(/\s+/g, ' ').trim().replace(/^\.+/, '') || 'Folder'
 }
 
 export function stripHeading(md: string): string {

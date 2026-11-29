@@ -13,6 +13,8 @@ Vertical slices, each usable on its own. The spec is the source of truth for beh
 | 7 | **Chapter change specs and change review.** Spec, approve, rewrite against a working copy, paragraph diffs with accept or keep per change, accept all lands as updated, one-step undo | Built |
 | 8 | **Voice, diagrams, ghost text, import.** | Diagrams, ghost text (setting, off by default) and Markdown import built. Voice is not built yet |
 | 9 | **Notes for scratch work.** A Notes section, notes woven in among chapters and scenes, moving them, turning a note into a scene and back; kept out of counts, the bible, summaries, the scan and the manuscript export; the planner can start one | Built |
+| 10 | **Folders and a cowriter that carries on.** Notes folders at any depth; parts (folders of chapters, nesting) with chapters moved in and out, ids rewritten everywhere; the planner makes chapters and scenes and brings in pasted prose; web search and fetch with sources; the conversation across sessions (running summary, search over every turn); the key's state in Settings | Built |
+| 11 | **Claude's notebook.** A page Claude keeps of how you work together, decisions and open questions, in every role's context (spec section "Claude's notebook") | Next |
 
 ## Not in v1 yet
 

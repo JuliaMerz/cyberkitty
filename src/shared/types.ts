@@ -74,9 +74,24 @@ export interface NoteRef {
 
 /** Where a note goes when it is made or moved. */
 export type NotePlace =
+  /** In the Notes section, or in one of its folders (notes/…). */
   | { where: 'notes'; folder?: string }
-  /** Among the chapters (no chapterId) or among a chapter's scenes, after the item with this id (null: first). */
-  | { where: 'manuscript'; chapterId?: string; after: string | null }
+  /**
+   * In the manuscript: among the chapters (no chapterId or partId), among a
+   * part's chapters (partId), or among a chapter's scenes (chapterId), after
+   * the item with this id (null: first).
+   */
+  | { where: 'manuscript'; chapterId?: string; partId?: string; after: string | null }
+
+/**
+ * Where a chapter or part goes in the manuscript: in a folder (the manuscript
+ * itself, or a part), after the item with this id; null puts it first, and
+ * leaving `after` out puts it last.
+ */
+export interface Placement {
+  parent: string
+  after?: string | null
+}
 
 /**
  * A mark as stored in a sidecar. It holds no offsets that the Markdown depends
@@ -132,8 +147,11 @@ export interface SceneRef {
 
 export interface ChapterRef {
   id: string
+  /** Its place among all the book's chapters, from 1, parts or not. */
   number: number
   title: string
+  /** The folder it is in: the manuscript, or a part. */
+  parent: string
   scenes: SceneRef[]
   /** Notes woven in among the scenes. */
   notes: NoteRef[]
@@ -141,15 +159,35 @@ export interface ChapterRef {
   order: string[]
 }
 
+/**
+ * A part: a folder of chapters in the manuscript (Part One, Act II), with an
+ * optional part.md that holds its title. Parts can hold parts.
+ */
+export interface PartRef {
+  id: string
+  title: string
+  /** The folder it is in: the manuscript, or another part. */
+  parent: string
+  /** Part, chapter and note ids in it, in reading order. */
+  order: string[]
+  /** Notes woven in among its chapters. */
+  notes: NoteRef[]
+}
+
 export interface BookTree {
   root: string
   title: string
+  /** Every chapter, in reading order, whatever part it is in. */
   chapters: ChapterRef[]
+  /** Every part, in reading order. */
+  parts: PartRef[]
   /** The Notes section. */
   notes: NoteRef[]
-  /** Notes woven in between chapters. */
+  /** Every folder in the Notes section (notes/…), empty ones too, in order. */
+  noteFolders: string[]
+  /** Notes woven in at the top of the manuscript, between chapters and parts. */
   manuscriptNotes: NoteRef[]
-  /** Chapter and between-chapter note ids in reading order. */
+  /** Part, chapter and note ids at the top of the manuscript, in reading order. */
   order: string[]
   openAlerts: number
   divergedOutline: number
@@ -185,6 +223,8 @@ export interface Settings {
   ghostText: boolean
   /** How much Claude volunteers while blocking: more for newer writers. */
   blockingHelp: 'quiet' | 'some' | 'lots'
+  /** Let the planner search the web and read web pages (they run at Anthropic). */
+  webSearch: boolean
 }
 
 export interface SpendSummary {
@@ -256,10 +296,12 @@ export interface Correction {
 /** Where the author is when they type. Every chat message carries one. */
 export interface Place {
   label: string
-  page: 'scene' | 'chapter' | 'page' | 'note' | 'bible' | 'timeline' | 'alerts' | 'history' | 'settings' | 'change' | 'diagrams' | 'none'
+  page: 'scene' | 'chapter' | 'page' | 'note' | 'part' | 'folder' | 'bible' | 'timeline' | 'alerts' | 'history' | 'settings' | 'change' | 'diagrams' | 'none'
   sceneId?: string
   noteId?: string
   chapterId?: string
+  /** A part of the manuscript, or a notes folder, whose page the author is on. */
+  folderId?: string
   file?: SceneFile
   pageName?: PageName
   paragraph?: string
@@ -283,6 +325,13 @@ export interface ChatEntry {
   /** True while Claude is still writing this entry. */
   streaming?: boolean
   error?: boolean
+  /** Web pages a reply drew on, from web search or a page Claude read. */
+  sources?: WebSource[]
+}
+
+export interface WebSource {
+  url: string
+  title: string
 }
 
 // ---- Story bible -------------------------------------------------------------
@@ -450,15 +499,26 @@ export interface JobStatus {
 
 /** The bridge the preload script exposes as window.ck. */
 /** What saving an API key came to: a message when it was turned down, or saved without a check. */
+/** Where the API key in use comes from. The key itself never leaves the main process; only its last four characters do. */
+export interface KeyStatus {
+  /** saved: on this computer, encrypted by its keychain. session: until CyberKitty closes (no keychain). env: the ANTHROPIC_API_KEY variable. */
+  source: 'saved' | 'session' | 'env' | 'none'
+  last4?: string
+  /** What went wrong saving or reading it, in words. */
+  problem?: string
+}
+
 export interface KeyResult {
   saved: boolean
   message?: string
+  status?: KeyStatus
 }
 
 export interface CkApi {
   getSettings(): Promise<Settings>
   setSettings(patch: Partial<Settings>): Promise<Settings>
   hasApiKey(): Promise<boolean>
+  keyStatus(): Promise<KeyStatus>
   /** Checks the key with Anthropic, then saves it unless Anthropic turned it down. */
   setApiKey(key: string): Promise<KeyResult>
   getSpend(): Promise<SpendSummary>
@@ -470,7 +530,16 @@ export interface CkApi {
   openBook(path: string): Promise<BookTree | null>
   closeBook(): Promise<void>
   getBook(): Promise<BookTree | null>
-  createChapter(title: string): Promise<BookTree>
+  createChapter(title: string, at?: Placement): Promise<{ tree: BookTree; chapterId: string }>
+  createPart(title: string, at?: Placement): Promise<{ tree: BookTree; partId: string }>
+  renamePart(partId: string, title: string): Promise<BookTree>
+  /** Move a chapter or a part; it comes back with its new id. */
+  moveFolder(id: string, at: Placement): Promise<{ tree: BookTree; id: string }>
+  createNoteFolder(name: string, parent?: string): Promise<{ tree: BookTree; id: string }>
+  /** Move a notes folder into another (or the section itself), renaming it when a name is given. */
+  moveNoteFolder(id: string, parent: string, name?: string): Promise<{ tree: BookTree; id: string }>
+  /** Remove an empty notes folder or part. */
+  removeFolder(id: string): Promise<BookTree>
   createScene(chapterId: string, title: string): Promise<{ tree: BookTree; sceneId: string }>
   renameScene(sceneId: string, title: string): Promise<BookTree>
   createNote(title: string, place: NotePlace): Promise<{ tree: BookTree; noteId: string }>
@@ -550,6 +619,9 @@ export type NavTarget =
   | { kind: 'chapter'; chapterId: string }
   | { kind: 'page'; name: PageName; quote?: string }
   | { kind: 'note'; id: string; quote?: string }
+  /** A part of the manuscript, or a folder of the Notes section: their own pages. */
+  | { kind: 'part'; id: string }
+  | { kind: 'folder'; id: string }
   | { kind: 'bible'; id?: string }
   | { kind: 'timeline' }
   | { kind: 'alerts'; id?: string }

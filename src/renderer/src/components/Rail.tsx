@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { DIRECTION_PAGES, NOTES_DIR, type BookTree, type JobStatus, type NotePlace, type NoteRef, type SpendSummary } from '@shared/types'
+import { DIRECTION_PAGES, NOTES_DIR, type BookTree, type ChapterRef, type JobStatus, type NotePlace, type NoteRef, type PartRef, type SpendSummary } from '@shared/types'
 import type { Route } from '../App'
 
 interface Props {
@@ -9,9 +9,12 @@ interface Props {
   job: JobStatus | null
   chatOpen: boolean
   onOpen: (r: Route) => void
-  onNewChapter: (title: string) => void
+  /** A new chapter at the end of the manuscript, or of a part. */
+  onNewChapter: (title: string, partId?: string) => void
+  onNewPart: (title: string) => void
   onNewScene: (chapterId: string, title: string) => void
   onNewNote: (title: string, place: NotePlace) => void
+  onNewNoteFolder: (name: string, parent?: string) => void
   onToggleChat: () => void
   onNewBook: () => void
   onOpenBook: () => void
@@ -35,6 +38,15 @@ export function NoteGlyph(): React.JSX.Element {
   )
 }
 
+/** The glyph that marks a folder: a notes folder, or a part of the manuscript. */
+export function FolderGlyph(): React.JSX.Element {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true" className="icon folder-glyph">
+      <path d="M2.5 4.5h4l1.5 1.5h5.5v6.5h-11z" />
+    </svg>
+  )
+}
+
 function Plus(): React.JSX.Element {
   return (
     <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" className="icon">
@@ -43,13 +55,16 @@ function Plus(): React.JSX.Element {
   )
 }
 
+/** Left padding for a row this many levels in. */
+const pad = (depth: number): React.CSSProperties => ({ paddingLeft: 8 + depth * 16 })
+
 /** A one-line title field that replaces a "New …" row while typing. */
-function NewItem({ label, indent, onCreate }: { label: string; indent?: boolean; onCreate: (title: string) => void }): React.JSX.Element {
+function NewItem({ label, depth = 0, placeholder = 'Title', onCreate }: { label: string; depth?: number; placeholder?: string; onCreate: (title: string) => void }): React.JSX.Element {
   const [editing, setEditing] = useState(false)
   const [value, setValue] = useState('')
   if (!editing) {
     return (
-      <button className={`rail-row rail-new${indent ? ' indent' : ''}`} onClick={() => setEditing(true)}>
+      <button className="rail-row rail-new" style={pad(depth)} onClick={() => setEditing(true)}>
         <Plus />
         <span>{label}</span>
       </button>
@@ -63,8 +78,10 @@ function NewItem({ label, indent, onCreate }: { label: string; indent?: boolean;
   return (
     <input
       autoFocus
-      className={`rail-input${indent ? ' indent' : ''}`}
-      placeholder="Title"
+      className="rail-input"
+      style={{ marginLeft: depth * 16, width: `calc(100% - ${depth * 16}px)` }}
+      placeholder={placeholder}
+      aria-label={label}
       value={value}
       onChange={(e) => setValue(e.target.value)}
       onBlur={done}
@@ -79,7 +96,9 @@ function NewItem({ label, indent, onCreate }: { label: string; indent?: boolean;
   )
 }
 
-export function Rail({ tree, route, spend, job, chatOpen, onOpen, onNewChapter, onNewScene, onNewNote, onToggleChat, onNewBook, onOpenBook, onCloseBook }: Props): React.JSX.Element {
+const parentOf = (id: string): string => id.split('/').slice(0, -1).join('/')
+
+export function Rail({ tree, route, spend, job, chatOpen, onOpen, onNewChapter, onNewPart, onNewScene, onNewNote, onNewNoteFolder, onToggleChat, onNewBook, onOpenBook, onCloseBook }: Props): React.JSX.Element {
   const currentChapter =
     route?.kind === 'scene'
       ? tree.chapters.find((c) => c.scenes.some((s) => s.id === route.sceneId))?.id
@@ -88,17 +107,23 @@ export function Rail({ tree, route, spend, job, chatOpen, onOpen, onNewChapter, 
         : route?.kind === 'note'
           ? tree.chapters.find((c) => c.notes.some((n) => n.id === route.id))?.id
           : undefined
+  // Where the author is, so the folders and parts around it stay open.
+  const here = route?.kind === 'scene' ? route.sceneId : route?.kind === 'chapter' ? route.chapterId : route?.kind === 'note' || route?.kind === 'part' || route?.kind === 'folder' ? route.id : ''
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
+  const isOpen = (id: string): boolean => !collapsed[id] || here.startsWith(`${id}/`)
+  const toggle = (id: string): void => setCollapsed((s) => ({ ...s, [id]: isOpen(id) }))
   const pct = spend.capUsd > 0 ? Math.min(100, (spend.todayUsd / spend.capUsd) * 100) : 0
   const is = (kind: Route['kind'], extra?: (r: Route) => boolean): boolean => route?.kind === kind && (!extra || extra(route))
 
   // A note: a quieter row with a note glyph and no status.
-  const noteRow = (n: NoteRef, indent: boolean): React.JSX.Element => {
+  // Rows inside a chapter (its scenes and notes) carry `indent`.
+  const noteRow = (n: NoteRef, depth: number, cls = ''): React.JSX.Element => {
     const current = route?.kind === 'note' && route.id === n.id
     return (
       <button
         key={n.id}
-        className={`rail-row rail-note${indent ? ' indent' : ''}${current ? ' current' : ''}`}
+        className={`rail-row rail-note${cls}${current ? ' current' : ''}`}
+        style={pad(depth)}
         onClick={() => onOpen({ kind: 'note', id: n.id })}
         aria-current={current ? 'page' : undefined}
         title={n.id}
@@ -108,7 +133,107 @@ export function Rail({ tree, route, spend, job, chatOpen, onOpen, onNewChapter, 
       </button>
     )
   }
-  const folders = [...new Set(tree.notes.map((n) => n.folder))]
+
+  // A folder row (a notes folder or a part): a chevron to fold it, and its name to open its page.
+  const folderRow = (id: string, label: string, r: Route, depth: number, cls = ''): React.JSX.Element => {
+    const current = route?.kind === r.kind && 'id' in route && 'id' in r && route.id === r.id
+    return (
+      <div className={`rail-row rail-folder-row${cls}${current ? ' current' : ''}`} style={{ paddingLeft: 4 + depth * 16 }}>
+        <button className="rail-chev" aria-label={isOpen(id) ? `Collapse ${label}` : `Expand ${label}`} aria-expanded={isOpen(id)} onClick={() => toggle(id)}>
+          <Chevron open={isOpen(id)} />
+        </button>
+        <button className="rail-chapter-title rail-folder-title" onClick={() => onOpen(r)} aria-current={current ? 'page' : undefined} title={id}>
+          <FolderGlyph /> <span className="rail-scene-title">{label}</span>
+        </button>
+      </div>
+    )
+  }
+
+  // The Notes section: folders first, then notes, at any depth, the way a file browser shows them.
+  const notesFolder = (folder: string, depth: number): React.JSX.Element[] => [
+    ...tree.noteFolders
+      .filter((f) => parentOf(f) === folder)
+      .map((f) => (
+        <div key={f} className="rail-folder">
+          {folderRow(f, f.split('/').pop() ?? f, { kind: 'folder', id: f }, depth)}
+          {isOpen(f) && notesFolder(f, depth + 1)}
+        </div>
+      )),
+    ...tree.notes.filter((n) => n.folder === folder).map((n) => noteRow(n, depth))
+  ]
+
+  const chapterBlock = (c: ChapterRef, depth: number): React.JSX.Element => {
+    const open = !collapsed[c.id] || currentChapter === c.id
+    const chapterCurrent = route?.kind === 'chapter' && route.chapterId === c.id
+    return (
+      <div key={c.id}>
+        <div className={`rail-row rail-chapter${chapterCurrent ? ' current' : ''}`} style={{ paddingLeft: 4 + depth * 16 }}>
+          <button className="rail-chev" aria-label={open ? 'Collapse' : 'Expand'} aria-expanded={open} onClick={() => setCollapsed((s) => ({ ...s, [c.id]: open }))}>
+            <Chevron open={open} />
+          </button>
+          <button className="rail-chapter-title" onClick={() => onOpen({ kind: 'chapter', chapterId: c.id })}>
+            {c.number} · {c.title}
+          </button>
+        </div>
+        {open && (
+          <>
+            {c.order.map((item) => {
+              const s = c.scenes.find((x) => x.id === item)
+              if (!s) {
+                const n = c.notes.find((x) => x.id === item)
+                return n ? noteRow(n, depth + 1.25, ' indent') : null
+              }
+              const current = route?.kind === 'scene' && route.sceneId === s.id
+              const status = s.conflicts
+                ? { text: `${s.conflicts} conflict${s.conflicts === 1 ? '' : 's'}`, cls: 'orange' }
+                : s.toReview
+                  ? { text: `${s.toReview} to review`, cls: 'blue' }
+                  : s.hasProse
+                    ? { text: 'drafted', cls: '' }
+                    : s.hasNotes
+                      ? { text: 'notes only', cls: '' }
+                      : { text: 'empty', cls: '' }
+              return (
+                <button
+                  key={s.id}
+                  className={`rail-row indent${current ? ' current' : ''}`}
+                  style={pad(depth + 1.25)}
+                  onClick={() => onOpen({ kind: 'scene', sceneId: s.id })}
+                  aria-current={current ? 'page' : undefined}
+                >
+                  <span className="rail-scene-title">{s.title}</span>
+                  <span className={`mono rail-status ${status.cls}`}>{status.text}</span>
+                </button>
+              )
+            })}
+            <NewItem label="New scene" depth={depth + 1.25} onCreate={(t) => onNewScene(c.id, t)} />
+          </>
+        )}
+      </div>
+    )
+  }
+
+  // The manuscript, in reading order: parts (folders of chapters, at any depth), chapters, and notes between them.
+  const manuscript = (order: string[], notes: NoteRef[], depth: number): React.ReactNode[] =>
+    order.map((id) => {
+      const part: PartRef | undefined = tree.parts.find((x) => x.id === id)
+      if (part)
+        return (
+          <div key={id} className="rail-part">
+            {folderRow(id, part.title, { kind: 'part', id }, depth, ' rail-part-row')}
+            {isOpen(id) && (
+              <>
+                {manuscript(part.order, part.notes, depth + 1)}
+                <NewItem label="New chapter" depth={depth + 1.25} onCreate={(t) => onNewChapter(t, id)} />
+              </>
+            )}
+          </div>
+        )
+      const c = tree.chapters.find((x) => x.id === id)
+      if (c) return chapterBlock(c, depth)
+      const n = notes.find((x) => x.id === id)
+      return n ? noteRow(n, depth) : null
+    })
 
   const row = (label: string, r: Route, current: boolean, badge?: React.ReactNode): React.JSX.Element => (
     <button key={label} className={`rail-row${current ? ' current' : ''}`} onClick={() => onOpen(r)} aria-current={current ? 'page' : undefined}>
@@ -148,13 +273,9 @@ export function Rail({ tree, route, spend, job, chatOpen, onOpen, onNewChapter, 
 
       <div className="rail-group rail-notes">
         <div className="rail-heading">Notes</div>
-        {folders.map((f) => (
-          <div key={f} className="rail-folder">
-            {f !== NOTES_DIR && <div className="rail-subheading">{f.slice(NOTES_DIR.length + 1)}</div>}
-            {tree.notes.filter((n) => n.folder === f).map((n) => noteRow(n, f !== NOTES_DIR))}
-          </div>
-        ))}
+        {notesFolder(NOTES_DIR, 0)}
         <NewItem label="New note" onCreate={(t) => onNewNote(t, { where: 'notes' })} />
+        <NewItem label="New folder" placeholder="Folder name" onCreate={(name) => onNewNoteFolder(name)} />
       </div>
 
       <div className="rail-group">
@@ -168,61 +289,9 @@ export function Rail({ tree, route, spend, job, chatOpen, onOpen, onNewChapter, 
 
       <div className="rail-group rail-manuscript">
         <div className="rail-heading">Manuscript</div>
-        {tree.order.map((id) => {
-          const c = tree.chapters.find((x) => x.id === id)
-          if (!c) {
-            const n = tree.manuscriptNotes.find((x) => x.id === id)
-            return n ? noteRow(n, false) : null
-          }
-          const open = !collapsed[c.id] || currentChapter === c.id
-          const chapterCurrent = route?.kind === 'chapter' && route.chapterId === c.id
-          return (
-            <div key={c.id}>
-              <div className={`rail-row rail-chapter${chapterCurrent ? ' current' : ''}`}>
-                <button className="rail-chev" aria-label={open ? 'Collapse' : 'Expand'} aria-expanded={open} onClick={() => setCollapsed((s) => ({ ...s, [c.id]: open }))}>
-                  <Chevron open={open} />
-                </button>
-                <button className="rail-chapter-title" onClick={() => onOpen({ kind: 'chapter', chapterId: c.id })}>
-                  {c.number} · {c.title}
-                </button>
-              </div>
-              {open && (
-                <>
-                  {c.order.map((item) => {
-                    const s = c.scenes.find((x) => x.id === item)
-                    if (!s) {
-                      const n = c.notes.find((x) => x.id === item)
-                      return n ? noteRow(n, true) : null
-                    }
-                    const current = route?.kind === 'scene' && route.sceneId === s.id
-                    const status = s.conflicts
-                      ? { text: `${s.conflicts} conflict${s.conflicts === 1 ? '' : 's'}`, cls: 'orange' }
-                      : s.toReview
-                        ? { text: `${s.toReview} to review`, cls: 'blue' }
-                        : s.hasProse
-                          ? { text: 'drafted', cls: '' }
-                          : s.hasNotes
-                            ? { text: 'notes only', cls: '' }
-                            : { text: 'empty', cls: '' }
-                    return (
-                      <button
-                        key={s.id}
-                        className={`rail-row indent${current ? ' current' : ''}`}
-                        onClick={() => onOpen({ kind: 'scene', sceneId: s.id })}
-                        aria-current={current ? 'page' : undefined}
-                      >
-                        <span className="rail-scene-title">{s.title}</span>
-                        <span className={`mono rail-status ${status.cls}`}>{status.text}</span>
-                      </button>
-                    )
-                  })}
-                  <NewItem label="New scene" indent onCreate={(t) => onNewScene(c.id, t)} />
-                </>
-              )}
-            </div>
-          )
-        })}
-        <NewItem label="New chapter" onCreate={onNewChapter} />
+        {manuscript(tree.order, tree.manuscriptNotes, 0)}
+        <NewItem label="New chapter" onCreate={(t) => onNewChapter(t)} />
+        <NewItem label="New part" onCreate={onNewPart} />
       </div>
 
       <div className="rail-foot">
