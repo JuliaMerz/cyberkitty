@@ -1519,3 +1519,92 @@ textarea.field {
   color: var(--ink-3);
   margin-bottom: 2px;
 }
+
+/* ---- Find a voice ---------------------------------------------------------- */
+.voice-page .scroll-page > * {
+  max-width: 1040px;
+}
+.voice-intro h2 {
+  font: 600 18px var(--ui);
+  margin: 8px 0 6px;
+}
+.voice-intro p {
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--ink-3);
+  max-width: 680px;
+}
+.voice-label {
+  display: block;
+  margin: 14px 0 4px;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.voice-moment {
+  margin: 0 0 10px;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+.voice-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+@media (max-width: 900px) {
+  .voice-pair {
+    grid-template-columns: 1fr;
+  }
+}
+.voice-passage {
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  padding: 10px 14px 12px;
+  background: #fff;
+}
+.voice-side {
+  font: 600 11px var(--mono);
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+.voice-text {
+  width: 100%;
+  border: 0;
+  resize: vertical;
+  padding: 0;
+  font: 15px/1.65 var(--prose);
+  color: var(--ink);
+  background: transparent;
+  outline: none;
+}
+.voice-comment {
+  margin-top: 14px;
+  height: 30px;
+}
+.voice-waiting {
+  justify-content: flex-start;
+  margin: 16px 0;
+}
+.voice-waiting .pulse {
+  display: inline-block;
+  margin-right: 6px;
+}
+.voice-finish {
+  margin-top: 28px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  font-size: 12.5px;
+}
+.voice-history {
+  margin: 12px 0 0;
+  padding-left: 20px;
+  line-height: 1.5;
+}
+.voice-history li {
+  margin-bottom: 6px;
+}
+.voice-dim {
+  font-weight: 600;
+}
+.small-text {
+  font-size: 11.5px;
+}

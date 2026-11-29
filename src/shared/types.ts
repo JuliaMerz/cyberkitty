@@ -1,5 +1,7 @@
 // Types shared by the main process, the preload bridge and the UI.
 
+import type { VoicePick, VoiceSession } from './voice'
+
 /** Marks stored in sidecars. One name, one meaning, on every page. */
 export type MarkKind = 'unreviewed' | 'updated' | 'suggested' | 'conflict'
 /** Marks computed on the fly, shown on the pages where they can occur. */
@@ -256,7 +258,7 @@ export interface Correction {
 /** Where the author is when they type. Every chat message carries one. */
 export interface Place {
   label: string
-  page: 'scene' | 'chapter' | 'page' | 'note' | 'bible' | 'timeline' | 'alerts' | 'history' | 'settings' | 'change' | 'diagrams' | 'none'
+  page: 'scene' | 'chapter' | 'page' | 'note' | 'bible' | 'timeline' | 'alerts' | 'history' | 'settings' | 'change' | 'diagrams' | 'voice' | 'none'
   sceneId?: string
   noteId?: string
   chapterId?: string
@@ -521,6 +523,16 @@ export interface CkApi {
   mergeChange(id: string, decisions: HunkDecision[]): Promise<void>
   undoChange(id: string): Promise<void>
 
+  /** Find a voice: rounds of two passages for an author with no samples (src/shared/voice.ts). */
+  getVoice(): Promise<VoiceSession | null>
+  startVoice(touchstones: string, wants: string): Promise<ToolResult<VoiceSession>>
+  nextVoiceRound(): Promise<ToolResult<VoiceSession>>
+  pickVoice(roundId: string, pick: VoicePick, edited?: string, comment?: string): Promise<VoiceSession>
+  /** The planner writes the description, keeps reference passages and ban lines, onto style.md, unreviewed. */
+  writeUpVoice(): Promise<ToolResult<VoiceSession>>
+  useDefaultVoice(): Promise<ToolResult<void>>
+  resetVoice(): Promise<null>
+
   getHistory(): Promise<RestorePoint[]>
   restore(oid: string): Promise<void>
 
@@ -556,3 +568,4 @@ export type NavTarget =
   | { kind: 'change'; id: string }
   | { kind: 'diagrams' }
   | { kind: 'history' }
+  | { kind: 'voice' }

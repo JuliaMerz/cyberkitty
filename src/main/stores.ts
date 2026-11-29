@@ -5,6 +5,7 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { BIBLE_DIR, BIBLE_FILES, healBible, renderBibleFile, type Written } from '@shared/biblemd'
+import type { VoiceSession } from '@shared/voice'
 import { BIBLE_TYPES, type Alert, type BibleEntry, type BibleType, type ChangeSpec, type ChatEntry, type Correction, type Diagram, type SceneSummary } from '@shared/types'
 import { atomicWrite, META } from './project'
 import { newId, requireBook, send } from './state'
@@ -135,6 +136,7 @@ export const summaryStore = store<Record<string, SceneSummary>>('summaries.json'
 export const alertStore = store<Alert[]>('alerts.json', () => [], 'alerts')
 export const changeStore = store<ChangeSpec[]>('changes.json', () => [], 'changes')
 export const diagramStore = store<Diagram[]>('diagrams.json', () => [], 'diagrams')
+export const voiceStore = store<VoiceSession | null>('voice.json', () => null)
 
 export async function logCorrection(c: Correction): Promise<void> {
   if (!c.before.trim() || c.before.trim() === c.after.trim()) return

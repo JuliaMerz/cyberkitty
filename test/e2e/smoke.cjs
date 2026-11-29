@@ -265,6 +265,38 @@ const shots = process.env.SHOTS || fs.mkdtempSync(path.join(os.tmpdir(), 'ck-sho
   await win.waitForSelector('.note-card:has-text("Ferry timetable")')
   await win.screenshot({ path: path.join(shots, '14-chapter-with-note.png') })
 
+  // Find a voice: an author with no samples picks between passages, and the
+  // result lands on the style page, unreviewed.
+  const stylePath = path.join(book, 'style.md')
+  fs.writeFileSync(stylePath, '# Style\n\n## Samples\n\n## Description\n\n## Ban list\n\n- the weight of\n')
+  await win.waitForTimeout(400)
+  await win.click('.rail-row:has-text("Style")')
+  await win.click('.notice button:has-text("find a voice")')
+  await win.fill('#voice-touchstones', 'Le Guin')
+  await win.click('button:has-text("Start")')
+  await win.waitForSelector('.voice-passage')
+  await win.screenshot({ path: path.join(shots, '15-find-a-voice.png') })
+  await win.locator('.voice-text').nth(0).fill('The ferry was late. Gulls first.')
+  await win.locator('.voice-passage button:has-text("This one")').nth(0).click()
+  await win.waitForSelector('.voice-history li')
+  for (let i = 0; i < 2; i++) {
+    await win.waitForSelector('.voice-passage button:has-text("This one"):not([disabled])')
+    await win.locator('.voice-passage button:has-text("This one")').nth(1).click()
+    await win.waitForSelector(`.voice-history li:nth-child(${i + 2})`)
+  }
+  await win.waitForSelector('button:has-text("Write my style page"):not([disabled])')
+  await win.screenshot({ path: path.join(shots, '16-find-a-voice-picks.png') })
+  await win.click('button:has-text("Write my style page")')
+  await win.waitForSelector('.crumb-current:has-text("Style")')
+  await win.waitForSelector('.cm-content .ck-unreviewed')
+  const styled = fs.readFileSync(stylePath, 'utf8')
+  assert.match(styled, /## Description\n\nShort sentences, mostly\. Plain words\./)
+  assert.match(styled, /## Reference passages\n\n[^\n]+\n\nThe ferry was late\. Gulls first\./, 'the author’s edited pick is the reference')
+  assert.match(styled, /- gossamer/)
+  assert.equal(await win.locator('.notice:has-text("No samples or description yet")').count(), 0)
+  await win.screenshot({ path: path.join(shots, '17-style-from-voice.png') })
+  assert.ok(fs.readFileSync(path.join(book, '.cyberkitty/corrections.jsonl'), 'utf8').includes('Gulls first.'), 'the edit is a correction')
+
   await win.click('.rail-chapter-title')
   await menuClick('New Scene…')
   await win.fill('.modal input', 'The Letter')
@@ -307,6 +339,9 @@ const shots = process.env.SHOTS || fs.mkdtempSync(path.join(os.tmpdir(), 'ck-sho
     'marked done by the author',
     'The author merged the chapter change',
     'The author undid the chapter change',
+    'The author started Find a voice',
+    'In Find a voice, round 1 (sentence rhythm), the author picked',
+    'The author had Claude write the style page from their picks',
     'New document: the notes of “The Letter”'
   ]
   let at = -1

@@ -3,6 +3,7 @@
 
 import { useEffect, useState } from 'react'
 import { DIRECTION_PAGES, type Alert, type DocRef, type PageName } from '@shared/types'
+import { styleHasVoice } from '@shared/style'
 import { useApp } from '../appContext'
 import { DocEditor } from './DocEditor'
 import { KeyBar, stepTo, useCounts } from './KeyBar'
@@ -32,6 +33,12 @@ export function DocPage({ name, reveal, extra }: { name: PageName; reveal?: { qu
     return ck.onDataChanged((w) => w === 'alerts' && load())
   }, [])
 
+  // The style page offers Find a voice, and says so plainly while it has no voice at all.
+  const [voiceless, setVoiceless] = useState(false)
+  useEffect(() => {
+    if (name === 'style.md') void ck.readDoc(ref).then((d) => setVoiceless(!styleHasVoice(d.text)))
+  }, [name])
+
   const diverged = alerts.filter((a) => a.status === 'open' && a.kind === 'diverged').length
   const samples = alerts.filter((a) => a.status === 'open' && a.kind === 'style-sample')
 
@@ -50,10 +57,26 @@ export function DocPage({ name, reveal, extra }: { name: PageName; reveal?: { qu
               {diverged} diverged
             </button>
           )}
+          {name === 'style.md' && (
+            <button className="btn small" onClick={() => app.navigate({ kind: 'voice' })}>
+              Find a voice
+            </button>
+          )}
           <span className="mono muted">{name}</span>
         </div>
       </header>
       {meta?.hint && <div className="page-hint">{meta.hint}</div>}
+      {name === 'style.md' && voiceless && (
+        <div className="notice notice-info">
+          <span>
+            No samples or description yet, so the writer has only the ban list to go on. Paste some of your own prose under Samples, or{' '}
+            <button className="linkish" onClick={() => app.navigate({ kind: 'voice' })}>
+              find a voice by picking between passages
+            </button>
+            .
+          </span>
+        </div>
+      )}
       {name === 'style.md' && samples.length > 0 && (
         <div className="notice notice-info">
           <span>
@@ -72,7 +95,10 @@ export function DocPage({ name, reveal, extra }: { name: PageName; reveal?: { qu
           placeholder={PLACEHOLDERS[name]}
           place={{ label: title, page: 'page', pageName: name }}
           reveal={reveal}
-          onUpdate={(u) => (u.docChanged || u.transactions.some((t) => t.effects.length)) && setTick((t) => t + 1)}
+          onUpdate={(u) => {
+            if (u.docChanged || u.transactions.some((t) => t.effects.length)) setTick((t) => t + 1)
+            if (u.docChanged && name === 'style.md') setVoiceless(!styleHasVoice(u.state.doc.toString()))
+          }}
           onView={() => setTick((t) => t + 1)}
         />
       </div>
