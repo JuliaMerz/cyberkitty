@@ -204,15 +204,23 @@ class SuggestionWidget extends WidgetType {
   eq(other: SuggestionWidget): boolean {
     return other.id === this.id && other.text === this.text
   }
-  toDOM(): HTMLElement {
+  toDOM(view: EditorView): HTMLElement {
     const el = document.createElement('span')
     el.className = `ck-suggestion${this.block ? ' block' : ''}`
     el.setAttribute('data-mark-id', this.id)
     el.textContent = this.text
+    // The proposed words are not in the file, so there is nothing to put a cursor in: a press on
+    // them leaves the cursor where it was and opens their window at once.
+    el.addEventListener('mousedown', (e) => {
+      if (e.button !== 0) return
+      e.preventDefault()
+      view.plugin(hoverPlugin)?.set(this.id)
+    })
     return el
   }
-  ignoreEvent(): boolean {
-    return false
+  ignoreEvent(e: Event): boolean {
+    // CodeMirror leaves presses on the proposed words to the handler above; other events it sees.
+    return e.type === 'mousedown'
   }
 }
 
@@ -420,8 +428,9 @@ const setHover = StateEffect.define<string | null>()
 const hoverField = StateField.define<string | null>({
   create: () => null,
   update(id, tr) {
-    // Typing hides the window so it never sits on the words being written; moving the pointer brings it back.
-    if (tr.docChanged) id = null
+    // The author's typing hides the window so it never sits on the words being written; moving the
+    // pointer brings it back. Claude's writing elsewhere on the page, or a change from outside, leaves it.
+    if (tr.docChanged && !tr.annotation(machineEdit)) id = null
     for (const e of tr.effects) if (e.is(setHover)) id = e.value
     return id
   }
@@ -447,6 +456,8 @@ function hoverWindow(view: EditorView, id: string): TooltipView {
   const dom = document.createElement('div')
   dom.className = 'ck-hover'
   dom.setAttribute('role', 'group')
+  // Which mark the window belongs to (for tests, and for anyone reading the DOM).
+  dom.dataset.for = id
   const close = (): void => view.dispatch({ effects: setHover.of(null) })
   const tip: TooltipView = {
     dom,
@@ -510,6 +521,16 @@ function hoverWindow(view: EditorView, id: string): TooltipView {
   return tip
 }
 
+/** Of marks lying over each other, the one the pointer means: a suggestion, else the smallest. */
+function topMark(marks: LiveMark[]): LiveMark | null {
+  let best: LiveMark | null = null
+  const rank = (m: LiveMark): number => (m.record.kind === 'suggested' ? 0 : 1)
+  for (const m of marks) {
+    if (!best || rank(m) < rank(best) || (rank(m) === rank(best) && m.to - m.from < best.to - best.from)) best = m
+  }
+  return best
+}
+
 /** Where in the text the pointer last rested on the shown mark: the sentence Alternatives offers to rework. */
 const hoverPoint = new WeakMap<EditorView, number>()
 
@@ -520,6 +541,7 @@ const hoverPlugin = ViewPlugin.fromClass(
     pending: string | null = null
     constructor(readonly view: EditorView) {
       view.dom.addEventListener('mousemove', this.move)
+      view.dom.addEventListener('mouseup', this.up)
       view.dom.addEventListener('mouseleave', this.leave)
     }
     get shown(): string | null {
@@ -569,11 +591,18 @@ const hoverPlugin = ViewPlugin.fromClass(
       const bottom = Math.max(...rects.map((r) => r.bottom)) + KEEP_PX
       return x >= left && x <= right && y >= top && y <= bottom
     }
-    /** The mark under the pointer, or just beside its words: the blank space after a line it ends, a word's edge. */
+    /**
+     * The mark under the pointer, or just beside its words: the blank space after a line it ends, a word's edge.
+     * Where marks lie over each other (a suggestion on Claude's shaded words), the suggestion wins, since its
+     * struck words are what the eye sees there; otherwise the smallest mark does.
+     */
     markAt(e: MouseEvent): string | null {
       const target = e.target as HTMLElement | null
-      const el = target?.closest?.('[data-mark-id]')
-      if (el && this.view.contentDOM.contains(el)) return el.getAttribute('data-mark-id')
+      const under = new Set<string>()
+      for (let el = target?.closest?.('[data-mark-id]'); el && this.view.contentDOM.contains(el); el = el.parentElement?.closest('[data-mark-id]')) {
+        under.add(el.getAttribute('data-mark-id')!)
+      }
+      if (under.size) return topMark(liveMarks(this.view.state).filter((m) => under.has(m.record.id)))?.record.id ?? [...under][0]
       const box = this.view.contentDOM.getBoundingClientRect()
       if (e.clientX < box.left - NEAR_PX || e.clientX > box.right + NEAR_PX) return null
       const pos = this.view.posAtCoords({ x: e.clientX, y: e.clientY }, false)
@@ -583,12 +612,7 @@ const hoverPlugin = ViewPlugin.fromClass(
       const line = this.view.state.doc.lineAt(pos)
       const lineEnd = this.view.coordsAtPos(line.to, -1)
       if (pos === line.to && lineEnd && e.clientX > lineEnd.right + 160) return null
-      let best: LiveMark | null = null
-      for (const m of liveMarks(this.view.state)) {
-        if (pos < m.from || pos > m.to) continue
-        if (!best || m.to - m.from < best.to - best.from) best = m
-      }
-      return best?.record.id ?? null
+      return topMark(liveMarks(this.view.state).filter((m) => pos >= m.from && pos <= m.to))?.record.id ?? null
     }
     move = (e: MouseEvent): void => {
       const target = e.target as HTMLElement | null
@@ -614,12 +638,14 @@ const hoverPlugin = ViewPlugin.fromClass(
         this.cancelOpen()
         return
       }
-      // On the way to the buttons the pointer may cross other marks: only a mark inside the
-      // shown one (a suggestion in a shaded paragraph) takes over while the pointer is in its area.
+      // On the way to the buttons the pointer may cross other marks: only a mark inside the shown
+      // one, or a suggestion lying on it, takes over while the pointer is in the shown one's area.
       if (onShown) {
         const a = markById(this.view.state, shown)
         const b = markById(this.view.state, id)
-        if (!a || !b || b.from < a.from || b.to > a.to) {
+        const inside = !!a && !!b && b.from >= a.from && b.to <= a.to
+        const onIt = !!a && !!b && b.record.kind === 'suggested' && a.record.kind !== 'suggested' && b.from < a.to && b.to > a.from
+        if (!inside && !onIt) {
           this.cancelOpen()
           return
         }
@@ -639,6 +665,10 @@ const hoverPlugin = ViewPlugin.fromClass(
         shown ? SWITCH_MS : OPEN_MS
       )
     }
+    /** Letting go counts as a rest, so a hand that shook while pressing still gets its window. */
+    up = (e: MouseEvent): void => {
+      if (!e.buttons) this.move(e)
+    }
     leave = (e: MouseEvent): void => {
       this.cancelOpen()
       const to = e.relatedTarget as HTMLElement | null
@@ -649,6 +679,7 @@ const hoverPlugin = ViewPlugin.fromClass(
       this.cancelOpen()
       this.cancelClose()
       this.view.dom.removeEventListener('mousemove', this.move)
+      this.view.dom.removeEventListener('mouseup', this.up)
       this.view.dom.removeEventListener('mouseleave', this.leave)
     }
   }
