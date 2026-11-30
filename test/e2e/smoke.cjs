@@ -398,6 +398,21 @@ const shots = process.env.SHOTS || fs.mkdtempSync(path.join(os.tmpdir(), 'ck-sho
   assert.ok(!fs.existsSync(path.join(book, 'notes/Research/Places')))
   assert.match(fs.readFileSync(moved, 'utf8'), /one crane/)
   await win.waitForSelector('.page-hint:has-text("notes/Places")')
+  // Drag to move: the note goes into Research by dropping it on the folder.
+  await win
+    .locator('.rail-notes .rail-note', { hasText: 'The harbour' })
+    .dragTo(win.locator('.rail-notes .rail-folder-row', { hasText: 'Research' }))
+  const dragged = path.join(book, 'notes/Research/the-harbour.md')
+  await waitFor(() => fs.existsSync(dragged), 'the dragged note moved into the folder')
+  assert.match(fs.readFileSync(dragged, 'utf8'), /one crane/)
+  // A section folds from its heading, and unfolds again.
+  await win.click('.rail-notes .rail-heading-toggle')
+  assert.equal(await win.locator('.rail-notes .rail-note').count(), 0, 'the Notes section folds')
+  await win.click('.rail-notes .rail-heading-toggle')
+  await win.waitForSelector('.rail-notes .rail-notebook')
+  // The manuscript comes before the notes in the rail.
+  const headings = await win.locator('.rail-heading-toggle').allTextContents()
+  assert.deepEqual(headings.map((h) => h.trim()), ['Direction', 'Manuscript', 'Notes', 'Book'])
 
   // A part: a folder of chapters. The Island moves into it, files and all.
   await win.locator('.rail-manuscript .rail-new', { hasText: 'New part' }).click()
@@ -415,6 +430,15 @@ const shots = process.env.SHOTS || fs.mkdtempSync(path.join(os.tmpdir(), 'ck-sho
   await win.locator('.rail-part-row .rail-folder-title').click()
   await win.waitForSelector('.scene-card:has-text("The Island")')
   await win.screenshot({ path: path.join(shots, '16-part.png') })
+  // Drag a scene to the top of its chapter: its files go with it, and the rail shows the new order.
+  const firstScene = win.locator('.rail-manuscript .rail-row.indent').first()
+  const letterRow = win.locator('.rail-manuscript .rail-row.indent', { hasText: 'The Letter' })
+  await letterRow.dragTo(firstScene, { targetPosition: { x: 20, y: 2 } })
+  await waitFor(() => !fs.existsSync(path.join(book, 'manuscript/01-the-harbor/03-the-letter.notes.md')), 'the scene was moved')
+  const harborFiles = fs.readdirSync(path.join(book, 'manuscript/01-the-harbor')).filter((f) => f.endsWith('.notes.md')).sort()
+  assert.match(harborFiles[0], /-the-letter\.notes\.md$/, `the letter is first now: ${harborFiles}`)
+  await win.waitForSelector('.rail-manuscript .rail-row.indent >> nth=0 >> text=The Letter')
+  await win.screenshot({ path: path.join(shots, '16b-dragged-scene.png') })
 
   // The web: the planner searches, says so in the chat, and lists the pages it used.
   await win.fill('.chat-compose textarea', 'Can you search the web for ferry timetables in the 1920s?')

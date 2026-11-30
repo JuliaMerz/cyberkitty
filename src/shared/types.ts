@@ -558,6 +558,8 @@ export interface CkApi {
   /** Remove an empty notes folder or part. */
   removeFolder(id: string): Promise<BookTree>
   createScene(chapterId: string, title: string): Promise<{ tree: BookTree; sceneId: string }>
+  /** Move a scene within its chapter or into another one, after the item with this id (null: first). */
+  moveScene(sceneId: string, chapterId: string, after: string | null): Promise<{ tree: BookTree; sceneId: string }>
   renameScene(sceneId: string, title: string): Promise<BookTree>
   createNote(title: string, place: NotePlace): Promise<{ tree: BookTree; noteId: string }>
   moveNote(noteId: string, place: NotePlace): Promise<{ tree: BookTree; noteId: string }>

@@ -418,6 +418,12 @@ function registerIpc(): void {
     await b.removeEmptyFolder(id)
     return treeWithCounts(b)
   })
+  handle('book:move-scene', async (sceneId: string, chapterId: string, after: string | null) => {
+    const b = requireBook()
+    const to = await b.moveScene(sceneId, chapterId, after)
+    await rewriteIds(sceneId, to)
+    return { tree: await treeWithCounts(b), sceneId: to }
+  })
   handle('book:create-scene', async (chapterId: string, title: string) => {
     const b = requireBook()
     const sceneId = await b.createScene(chapterId, title)

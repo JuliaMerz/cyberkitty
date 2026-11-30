@@ -136,6 +136,11 @@ export const HANDLED: Record<string, ActionEntry> = {
   'book:remove-folder': { flush: true, log: (id: string) => `The author removed the empty folder ${id}.` },
   'book:create-scene': { quiet: 'the new scene is logged as a new document', flush: true },
   'book:rename-scene': { quiet: 'logged as an edit to the scene heading', flush: true },
+  'book:move-scene': {
+    flush: true,
+    log: async (sceneId: string, chapterId: string, after: string | null) =>
+      `The author moved the scene “${await sceneTitle(sceneId)}” (${sceneId}) to ${await placeWords({ where: 'manuscript', chapterId, after })}. Its id changed with its place.`
+  },
   'book:create-note': { quiet: 'the new note is logged as a new document', flush: true },
   'book:move-note': { flush: true, log: async (id: string, place: NotePlace) => `The author moved ${await noteLabel(id)} to ${await placeWords(place)}.` },
   'book:note-to-scene': { flush: true, log: async (id: string) => `The author turned ${await noteLabel(id)} into a scene, in the same place: its text is now that scene's notes, ready for beats and drafting.` },
