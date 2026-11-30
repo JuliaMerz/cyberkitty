@@ -393,9 +393,28 @@ export function acceptableIn(state: EditorState, from: number, to: number): Live
 // moment after it leaves, so the buttons can be reached from anywhere in a long
 // paragraph without the window vanishing on the way.
 
-const OPEN_MS = 250
+const OPEN_MS = 200
 const SWITCH_MS = 450
-const GRACE_MS = 700
+const GRACE_MS = 1000
+/** How far around a mark (and around the window) the pointer can stray and keep the window. */
+const KEEP_PX = 28
+/** How near a mark the pointer opens its window, beside the words as well as on them. */
+const NEAR_PX = 10
+
+/** The screen boxes a mark's words (and a suggestion's proposed words) take up. */
+function markRects(view: EditorView, id: string): DOMRect[] {
+  const out: DOMRect[] = []
+  for (const el of view.contentDOM.querySelectorAll(`[data-mark-id="${CSS.escape(id)}"]`)) out.push(...Array.from(el.getClientRects()))
+  return out.filter((r) => r.width > 0 || r.height > 0)
+}
+
+/** The last line of text inside an element: where its words end on screen. */
+function lastLineOf(el: Element): DOMRect | null {
+  const range = document.createRange()
+  range.selectNodeContents(el)
+  const rects = Array.from(range.getClientRects()).filter((r) => r.width > 0)
+  return rects.at(-1) ?? null
+}
 
 const setHover = StateEffect.define<string | null>()
 const hoverField = StateField.define<string | null>({
@@ -431,11 +450,16 @@ function hoverWindow(view: EditorView, id: string): TooltipView {
   const close = (): void => view.dispatch({ effects: setHover.of(null) })
   const tip: TooltipView = {
     dom,
-    offset: { x: 6, y: -29 },
-    // Sit on the last line of the shade, just past its end, wherever the mark is now.
+    offset: { x: 6, y: 0 },
+    // Sit just past the end of the words, centred on their last line, wherever the mark is now:
+    // for a suggestion, after the proposed words, where the eye is.
     getCoords: (pos) => {
       const m = live()
-      return view.coordsAtPos(m ? m.to : pos, -1) ?? (null as unknown as DOMRect)
+      const widget = m?.record.kind === 'suggested' ? view.contentDOM.querySelector(`.ck-suggestion[data-mark-id="${CSS.escape(id)}"]`) : null
+      const end = (widget && lastLineOf(widget)) ?? view.coordsAtPos(m ? m.to : pos, -1)
+      if (!end) return null as unknown as DOMRect
+      const mid = end.top + (end.bottom - end.top) / 2 - 15
+      return { left: end.right, right: end.right, top: mid, bottom: mid } as DOMRect
     }
   }
   if (!start) return tip
@@ -527,15 +551,44 @@ const hoverPlugin = ViewPlugin.fromClass(
         this.set(null)
       }, GRACE_MS)
     }
-    /** Over the shown mark's text, or the blank space beside its lines. */
+    /**
+     * Inside the area that keeps the window: one box around the shown mark's
+     * words and the window itself, with a margin, so any path from the words
+     * to the buttons stays inside it.
+     */
     overShown(x: number, y: number): boolean {
-      const m = this.shown ? markById(this.view.state, this.shown) : null
-      if (!m) return false
-      const top = this.view.coordsAtPos(m.from, 1)
-      const bottom = this.view.coordsAtPos(m.to, -1)
-      if (!top || !bottom || y < top.top - 2 || y > bottom.bottom + 2) return false
-      const pos = this.view.posAtCoords({ x, y }, false)
-      return pos >= m.from && pos <= m.to
+      const id = this.shown
+      if (!id) return false
+      const rects = markRects(this.view, id)
+      const win = this.view.dom.querySelector('.ck-hover')
+      if (win) rects.push(win.getBoundingClientRect())
+      if (!rects.length) return false
+      const left = Math.min(...rects.map((r) => r.left)) - KEEP_PX
+      const right = Math.max(...rects.map((r) => r.right)) + KEEP_PX
+      const top = Math.min(...rects.map((r) => r.top)) - KEEP_PX
+      const bottom = Math.max(...rects.map((r) => r.bottom)) + KEEP_PX
+      return x >= left && x <= right && y >= top && y <= bottom
+    }
+    /** The mark under the pointer, or just beside its words: the blank space after a line it ends, a word's edge. */
+    markAt(e: MouseEvent): string | null {
+      const target = e.target as HTMLElement | null
+      const el = target?.closest?.('[data-mark-id]')
+      if (el && this.view.contentDOM.contains(el)) return el.getAttribute('data-mark-id')
+      const box = this.view.contentDOM.getBoundingClientRect()
+      if (e.clientX < box.left - NEAR_PX || e.clientX > box.right + NEAR_PX) return null
+      const pos = this.view.posAtCoords({ x: e.clientX, y: e.clientY }, false)
+      const at = this.view.coordsAtPos(pos, pos > 0 ? -1 : 1)
+      if (!at || e.clientY < at.top - NEAR_PX || e.clientY > at.bottom + NEAR_PX) return null
+      // Beside the words, not far across the page from them.
+      const line = this.view.state.doc.lineAt(pos)
+      const lineEnd = this.view.coordsAtPos(line.to, -1)
+      if (pos === line.to && lineEnd && e.clientX > lineEnd.right + 160) return null
+      let best: LiveMark | null = null
+      for (const m of liveMarks(this.view.state)) {
+        if (pos < m.from || pos > m.to) continue
+        if (!best || m.to - m.from < best.to - best.from) best = m
+      }
+      return best?.record.id ?? null
     }
     move = (e: MouseEvent): void => {
       const target = e.target as HTMLElement | null
@@ -549,18 +602,27 @@ const hoverPlugin = ViewPlugin.fromClass(
         this.cancelOpen()
         return
       }
-      const el = target?.closest?.('[data-mark-id]')
-      const id = el && this.view.contentDOM.contains(el) ? el.getAttribute('data-mark-id') : null
+      const id = this.markAt(e)
       const shown = this.shown
       const onShown = shown !== null && (id === shown || this.overShown(e.clientX, e.clientY))
       if (onShown) {
         this.cancelClose()
         const pos = this.view.posAtCoords({ x: e.clientX, y: e.clientY })
-        if (pos !== null) hoverPoint.set(this.view, pos)
+        if (pos !== null && id === shown) hoverPoint.set(this.view, pos)
       } else this.scheduleClose()
       if (!id || id === shown) {
         this.cancelOpen()
         return
+      }
+      // On the way to the buttons the pointer may cross other marks: only a mark inside the
+      // shown one (a suggestion in a shaded paragraph) takes over while the pointer is in its area.
+      if (onShown) {
+        const a = markById(this.view.state, shown)
+        const b = markById(this.view.state, id)
+        if (!a || !b || b.from < a.from || b.to > a.to) {
+          this.cancelOpen()
+          return
+        }
       }
       if (this.pending === id) return
       this.cancelOpen()

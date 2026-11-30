@@ -79,6 +79,16 @@ const shots = process.env.SHOTS || fs.mkdtempSync(path.join(os.tmpdir(), 'ck-sho
   assert.equal(await countMarks(win), marks - 1)
   const after = await win.locator('.cm-content .ck-unreviewed').nth(1).boundingBox()
   assert.equal(Math.round(after.y), Math.round(before.y), 'accepting does not move the page')
+  // The window also opens from the blank space just past the end of a shade, and goes once the pointer is well away.
+  const lastLine = await win.locator('.cm-content .ck-unreviewed').nth(1).evaluate((el) => {
+    const r = [...el.getClientRects()].at(-1)
+    return { x: r.right, y: r.top + r.height / 2 }
+  })
+  await win.mouse.move(lastLine.x + 40, lastLine.y, { steps: 4 })
+  await win.waitForSelector('.ck-hover-btn.accept', { timeout: 2000 })
+  await win.mouse.move(120, lastLine.y, { steps: 4 })
+  await win.waitForTimeout(1400)
+  assert.equal(await win.locator('.ck-hover').count(), 0, 'the window goes once the pointer has left')
 
   // The author's edits inside Claude's paragraph: only the words they typed lose the shade.
   const firstMark = win.locator('.cm-content .ck-unreviewed').first()
