@@ -32,7 +32,7 @@ async function bookRequest(style: string | null, corrections: Array<{ before: st
 
 async function styleAndCorrections(): Promise<{ style: string | null; corrections: Array<{ before: string; after: string }> }> {
   const b = requireBook()
-  return { style: await b.readText('style.md'), corrections: await recentCorrections(10) }
+  return { style: await b.styleText(), corrections: await recentCorrections(10) }
 }
 
 export async function chapterSoFar(sceneId: string): Promise<Array<{ title: string; prose: string }>> {

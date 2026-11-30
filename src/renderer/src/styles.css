@@ -976,7 +976,8 @@ textarea.field {
   cursor: pointer;
   display: inline-flex;
 }
-.rail-chapter-title {
+.rail-chapter-title,
+.rail-style-title {
   flex: 1;
   border: 0;
   background: none;
@@ -1743,4 +1744,49 @@ textarea.field {
   background: var(--conflict);
   font-size: 12px;
   color: var(--ink);
+}
+
+/* Style samples: pages of the author's prose, listed on the style page. */
+.samples-panel {
+  padding: 10px 24px 12px;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.samples-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.samples-label {
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.samples-actions {
+  margin-left: auto;
+  display: flex;
+  gap: 6px;
+}
+.sample-cards {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 6px;
+}
+.sample-card {
+  border-style: solid;
+}
+.samples-empty {
+  margin: 0;
+  font-size: 13px;
+}
+.rail-sample .rail-status {
+  color: var(--muted);
 }

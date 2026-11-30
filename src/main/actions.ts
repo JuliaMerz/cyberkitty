@@ -12,6 +12,7 @@
 //    logged right after it;
 // 4. a request that comes back as failed is logged as failed.
 
+import { isSampleId } from '@shared/types'
 import type { AlternativesRequest, BibleEntry, ChangeSpec, DocRef, DraftRequest, NotePlace, Placement, RewriteRequest, Settings } from '@shared/types'
 import { requireBook, state } from './state'
 import { bibleStore, changeStore, diagramStore, voiceStore } from './stores'
@@ -37,7 +38,7 @@ export async function sceneTitle(sceneId: string): Promise<string> {
 
 export async function noteLabel(id: string): Promise<string> {
   const n = await requireBook().readNote(id)
-  return `the note “${n?.title ?? id.split('/').pop()}” (${id})`
+  return `the ${isSampleId(id) ? 'style sample' : 'note'} “${n?.title ?? id.split('/').pop()}” (${id})`
 }
 
 export async function refLabelFor(ref: DocRef): Promise<string> {
@@ -142,6 +143,10 @@ export const HANDLED: Record<string, ActionEntry> = {
       `The author moved the scene “${await sceneTitle(sceneId)}” (${sceneId}) to ${await placeWords({ where: 'manuscript', chapterId, after })}. Its id changed with its place.`
   },
   'book:create-note': { quiet: 'the new note is logged as a new document', flush: true },
+  'book:create-sample': { quiet: 'the new sample page is logged as a new document', flush: true },
+  'book:remove-sample': { flush: true, log: async (id: string) => `The author removed ${await noteLabel(id)} from the style samples.` },
+  'book:import-samples': { quiet: 'each imported sample page is logged as a new document', flush: true },
+  'book:samples-from-style': { flush: true, log: () => 'The author moved the samples written on the style page into sample pages of their own (style/…); the style page keeps the rest.' },
   'book:move-note': { flush: true, log: async (id: string, place: NotePlace) => `The author moved ${await noteLabel(id)} to ${await placeWords(place)}.` },
   'book:note-to-scene': { flush: true, log: async (id: string) => `The author turned ${await noteLabel(id)} into a scene, in the same place: its text is now that scene's notes, ready for beats and drafting.` },
   'book:scene-to-note': { flush: true, log: async (sceneId: string) => `The author turned the scene “${await sceneTitle(sceneId)}” (${sceneId}), which had no prose, into a note in the same place.` },

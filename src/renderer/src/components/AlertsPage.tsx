@@ -17,7 +17,7 @@ function navFor(ref: DocRef, quote: string): NavTarget {
   return { kind: 'page', name: ref.name, quote }
 }
 
-export function AlertsPage({ tree, focusId, job }: { tree: BookTree; focusId?: string; job: JobStatus | null }): React.JSX.Element {
+export function AlertsPage({ tree, focusId, job, onTree }: { tree: BookTree; focusId?: string; job: JobStatus | null; onTree?: (t: BookTree) => void }): React.JSX.Element {
   const app = useApp()
   const [alerts, setAlerts] = useState<Alert[]>([])
   const [show, setShow] = useState<'open' | 'dismissed' | 'done'>('open')
@@ -41,6 +41,15 @@ export function AlertsPage({ tree, focusId, job }: { tree: BookTree; focusId?: s
   for (const id of order) {
     const items = list.filter((a) => a.sceneId === id)
     if (items.length) groups.push({ title: app.sceneTitle(id), items })
+  }
+
+  /** A proposed sample becomes a sample page of its own, titled after where the passage is. */
+  async function toSample(a: Alert): Promise<void> {
+    const side = a.sides[0]
+    const r = await ck.createSample(`From ${side.label.replace(/,.*$/, '') || 'the book'}`, side.quote)
+    await ck.setAlertStatus(a.id, 'done')
+    onTree?.(r.tree)
+    app.navigate({ kind: 'note', id: r.id })
   }
 
   function ask(a: Alert): void {
@@ -115,6 +124,10 @@ export function AlertsPage({ tree, focusId, job }: { tree: BookTree; focusId?: s
                       {a.kind === 'idea' && a.bibleId ? (
                         <button className="btn small" onClick={() => app.navigate({ kind: 'bible', id: a.bibleId })}>
                           Keep or dismiss in the bible
+                        </button>
+                      ) : a.kind === 'style-sample' && a.sides[0] ? (
+                        <button className="btn small" onClick={() => void toSample(a)} title="Make this passage a style sample of its own, and mark the alert done">
+                          Add as a sample
                         </button>
                       ) : (
                         <button className="btn small" onClick={() => void ck.setAlertStatus(a.id, 'done')}>

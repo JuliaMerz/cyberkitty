@@ -135,7 +135,7 @@ async function render(mode: SnapshotMode, upTo: number): Promise<Rendered> {
       '</claude_notebook>'
     ].join('\n')
   }
-  const style = mode.style ? [filledStyle(await b.readPage('style.md')), await review({ kind: 'page', name: 'style.md' })].filter(Boolean).join('\n') : ''
+  const style = mode.style ? [filledStyle(await b.styleText()), await review({ kind: 'page', name: 'style.md' })].filter(Boolean).join('\n') : ''
   const bible = (await bibleStore.read())
     .filter((e) => e.source.kind !== 'idea' || e.source.status !== 'dismissed')
     .map((e) => ({ key: `bible:${e.id}`, label: `bible entry ${e.id}`, text: bibleLine(e) }))

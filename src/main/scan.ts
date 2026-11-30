@@ -127,7 +127,7 @@ export async function scan(opts: { force?: boolean } = {}): Promise<void> {
  */
 async function proposeStyleSample(): Promise<void> {
   const b = requireBook()
-  const style = await b.readPage('style.md')
+  const style = (await b.styleText()) ?? ''
   const samples = /##\s*Samples([\s\S]*?)(?=\n##\s|$)/i.exec(style)?.[1] ?? ''
   if (countWords(samples) > 3000) return
   const open = (await alertStore.read()).some((a) => a.kind === 'style-sample' && a.status === 'open')

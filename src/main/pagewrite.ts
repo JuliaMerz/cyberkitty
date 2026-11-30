@@ -9,7 +9,7 @@
 // waiting, which lives only in the sidecar, not in the file.
 
 import { healMarks, makeAnchor, paragraphs } from '@shared/anchors'
-import { docKey, isNotebookFresh, NOTEBOOK_PAGE, type DocRef, type MarkRecord } from '@shared/types'
+import { docKey, isNotebookFresh, isSampleId, NOTEBOOK_PAGE, type DocRef, type MarkRecord } from '@shared/types'
 import { forgetMarks, knowMarks, logEvent, ownWrite } from './eventlog'
 import { flushUi, newId, requireBook, send, state, writeDoc } from './state'
 import { locate, suggest } from './suggest'
@@ -46,6 +46,8 @@ function short(s: string, max = 70): string {
 export function checkPlanning(ref: DocRef): void {
   if (ref.kind === 'scene' && ref.file === 'prose') throw new Error('Prose is the writer’s job. Use rewrite_prose or draft_prose with a brief.')
   if (ref.kind === 'page' && ref.name === NOTEBOOK_PAGE) throw new Error('Your notebook has its own tool: write_notebook.')
+  if (ref.kind === 'note' && isSampleId(ref.id))
+    throw new Error('A style sample is the author’s own prose, which the writer matches, so Claude’s words never go into one. Talk about the samples in the chat, or suggest on the style page (style.md).')
 }
 
 /** Claude's in-file shades that overlap [from, to), if every word there is under one; null when any word is the author's. */

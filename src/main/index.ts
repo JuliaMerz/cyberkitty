@@ -434,6 +434,32 @@ function registerIpc(): void {
     const noteId = await b.createNote(title, place)
     return { tree: await treeWithCounts(b), noteId }
   })
+  handle('book:create-sample', async (title: string, body?: string) => {
+    const b = requireBook()
+    const id = await b.createSample(title, body ?? '')
+    return { tree: await treeWithCounts(b), id }
+  })
+  handle('book:remove-sample', async (id: string) => {
+    const b = requireBook()
+    await b.removeSample(id)
+    return treeWithCounts(b)
+  })
+  handle('book:import-samples', async () => {
+    const b = requireBook()
+    const r = await dialog.showOpenDialog(state.win!, {
+      title: 'Import your prose as style samples',
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: 'Markdown or text', extensions: ['md', 'markdown', 'txt'] }]
+    })
+    if (r.canceled || !r.filePaths.length) return null
+    const ids = await b.importSamples(r.filePaths)
+    return { tree: await treeWithCounts(b), ids }
+  })
+  handle('book:samples-from-style', async () => {
+    const b = requireBook()
+    const ids = await b.samplesFromStylePage()
+    return { tree: await treeWithCounts(b), ids }
+  })
   handle('book:move-note', async (noteId: string, place: NotePlace) => {
     const b = requireBook()
     const to = await b.moveNote(noteId, place)

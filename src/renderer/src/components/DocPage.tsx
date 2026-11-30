@@ -3,11 +3,12 @@
 // notebook (whose fresh lines stay shaded until the author leaves the page).
 
 import { useEffect, useState } from 'react'
-import { DIRECTION_PAGES, isNotebookFresh, NOTEBOOK_PAGE, NOTEBOOK_TITLE, type Alert, type DocRef, type PageName } from '@shared/types'
-import { styleHasVoice } from '@shared/style'
+import { DIRECTION_PAGES, isNotebookFresh, NOTEBOOK_PAGE, NOTEBOOK_TITLE, type Alert, type BookTree, type DocRef, type PageName } from '@shared/types'
+import { inlineSamples, styleHasVoice } from '@shared/style'
 import { useApp } from '../appContext'
 import { DocEditor } from './DocEditor'
 import { KeyBar, stepTo, useCounts } from './KeyBar'
+import { SamplesPanel } from './SamplePage'
 
 const ck = window.ck
 
@@ -19,7 +20,19 @@ const PLACEHOLDERS: Partial<Record<PageName, string>> = {
   'outline.md': 'As loose or as tight as you like. Chapter by chapter, or just the big turns. It is normal for it to go stale as you write.'
 }
 
-export function DocPage({ name, reveal, extra }: { name: PageName; reveal?: { quote: string; n: number } | null; extra?: React.ReactNode }): React.JSX.Element {
+export function DocPage({
+  name,
+  reveal,
+  extra,
+  tree,
+  onTree
+}: {
+  name: PageName
+  reveal?: { quote: string; n: number } | null
+  extra?: React.ReactNode
+  tree?: BookTree
+  onTree?: (t: BookTree) => void
+}): React.JSX.Element {
   const app = useApp()
   const meta = DIRECTION_PAGES.find((p) => p.name === name)
   const notebook = name === NOTEBOOK_PAGE
@@ -41,10 +54,14 @@ export function DocPage({ name, reveal, extra }: { name: PageName; reveal?: { qu
   }, [])
 
   // The style page offers Find a voice, and says so plainly while it has no voice at all.
-  const [voiceless, setVoiceless] = useState(false)
+  // Its samples are pages of their own, listed above the editor; samples still written on the page can move out.
+  const [styleText, setStyleText] = useState<string | null>(null)
   useEffect(() => {
-    if (name === 'style.md') void ck.readDoc(ref).then((d) => setVoiceless(!styleHasVoice(d.text)))
-  }, [name])
+    if (name === 'style.md') void ck.readDoc(ref).then((d) => setStyleText(d.text ?? ''))
+  }, [name, tree?.samples.length])
+  const hasSamples = !!tree?.samples.some((s) => s.words > 0)
+  const voiceless = name === 'style.md' && styleText !== null && !styleHasVoice(styleText) && !hasSamples
+  const inline = name === 'style.md' && styleText !== null && inlineSamples(styleText) !== null
 
   const diverged = alerts.filter((a) => a.status === 'open' && a.kind === 'diverged').length
   const samples = alerts.filter((a) => a.status === 'open' && a.kind === 'style-sample')
@@ -73,10 +90,11 @@ export function DocPage({ name, reveal, extra }: { name: PageName; reveal?: { qu
         </div>
       </header>
       {hint && <div className="page-hint">{hint}</div>}
+      {name === 'style.md' && tree && onTree && <SamplesPanel tree={tree} inline={inline} onTree={onTree} />}
       {name === 'style.md' && voiceless && (
         <div className="notice notice-info">
           <span>
-            No samples or description yet, so the writer has only the ban list to go on. Paste some of your own prose under Samples, or{' '}
+            No samples or description yet, so the writer has only the ban list to go on. Add a sample of your own prose, or{' '}
             <button className="linkish" onClick={() => app.navigate({ kind: 'voice' })}>
               find a voice by picking between passages
             </button>
@@ -105,7 +123,7 @@ export function DocPage({ name, reveal, extra }: { name: PageName; reveal?: { qu
           clearOnLeave={notebook ? isNotebookFresh : undefined}
           onUpdate={(u) => {
             if (u.docChanged || u.transactions.some((t) => t.effects.length)) setTick((t) => t + 1)
-            if (u.docChanged && name === 'style.md') setVoiceless(!styleHasVoice(u.state.doc.toString()))
+            if (u.docChanged && name === 'style.md') setStyleText(u.state.doc.toString())
           }}
           onView={() => setTick((t) => t + 1)}
         />
