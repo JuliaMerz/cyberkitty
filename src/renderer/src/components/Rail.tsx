@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { DIRECTION_PAGES, NOTEBOOK_PAGE, NOTEBOOK_TITLE, NOTES_DIR, type BookTree, type ChapterRef, type JobStatus, type NotePlace, type NoteRef, type PartRef, type SpendSummary } from '@shared/types'
+import { DIRECTION_PAGES, NOTEBOOK_PAGE, NOTEBOOK_TITLE, NOTES_DIR, STYLE_DIR, type BookTree, type ChapterRef, type JobStatus, type NotePlace, type NoteRef, type PartRef, type SpendSummary } from '@shared/types'
 import type { Route } from '../App'
 
 interface Props {
@@ -15,6 +15,7 @@ interface Props {
   onNewScene: (chapterId: string, title: string) => void
   onNewNote: (title: string, place: NotePlace) => void
   onNewNoteFolder: (name: string, parent?: string) => void
+  onNewSample: (title: string) => void
   onToggleChat: () => void
   onNewBook: () => void
   onOpenBook: () => void
@@ -147,7 +148,7 @@ function NewItem({ label, depth = 0, placeholder = 'Title', onCreate }: { label:
 
 const parentOf = (id: string): string => id.split('/').slice(0, -1).join('/')
 
-export function Rail({ tree, route, spend, job, chatOpen, onOpen, onNewChapter, onNewPart, onNewScene, onNewNote, onNewNoteFolder, onToggleChat, onNewBook, onOpenBook, onCloseBook, onMove }: Props): React.JSX.Element {
+export function Rail({ tree, route, spend, job, chatOpen, onOpen, onNewChapter, onNewPart, onNewScene, onNewNote, onNewNoteFolder, onNewSample, onToggleChat, onNewBook, onOpenBook, onCloseBook, onMove }: Props): React.JSX.Element {
   const currentChapter =
     route?.kind === 'scene'
       ? tree.chapters.find((c) => c.scenes.some((s) => s.id === route.sceneId))?.id
@@ -174,7 +175,9 @@ export function Rail({ tree, route, spend, job, chatOpen, onOpen, onNewChapter, 
   }, [tree.root])
   // Going somewhere opens the folders, parts, chapter and section around it, once; they fold again freely.
   const currentGroup =
-    route?.kind === 'scene' || route?.kind === 'chapter' || route?.kind === 'part' || (route?.kind === 'note' && !route.id.startsWith(`${NOTES_DIR}/`))
+    route?.kind === 'note' && route.id.startsWith(`${STYLE_DIR}/`)
+      ? 'group:direction'
+      : route?.kind === 'scene' || route?.kind === 'chapter' || route?.kind === 'part' || (route?.kind === 'note' && !route.id.startsWith(`${NOTES_DIR}/`))
       ? 'group:manuscript'
       : route?.kind === 'note' || route?.kind === 'folder' || (route?.kind === 'page' && route.name === NOTEBOOK_PAGE)
         ? 'group:notes'
@@ -441,6 +444,45 @@ export function Rail({ tree, route, spend, job, chatOpen, onOpen, onNewChapter, 
     )
   }
 
+  // Style, with its samples under it: the page folds open to the pages of the author's prose.
+  const styleRows = (): React.JSX.Element => {
+    const current = is('page', (r) => r.kind === 'page' && r.name === 'style.md')
+    return (
+      <div key="style.md" className="rail-folder rail-style">
+        <div className={`rail-row rail-folder-row${current ? ' current' : ''}`} style={{ paddingLeft: 4 }}>
+          <button className="rail-chev" aria-label={isOpen(STYLE_DIR) ? 'Collapse the samples' : 'Expand the samples'} aria-expanded={isOpen(STYLE_DIR)} onClick={() => toggle(STYLE_DIR)}>
+            <Chevron open={isOpen(STYLE_DIR)} />
+          </button>
+          <button className="rail-style-title rail-folder-title" onClick={() => onOpen({ kind: 'page', name: 'style.md' })} aria-current={current ? 'page' : undefined}>
+            <span className="rail-scene-title">Style</span>
+          </button>
+        </div>
+        {isOpen(STYLE_DIR) && (
+          <>
+            {tree.samples.map((n) => {
+              const here = route?.kind === 'note' && route.id === n.id
+              return (
+                <button
+                  key={n.id}
+                  className={`rail-row rail-note rail-sample indent${here ? ' current' : ''}`}
+                  style={pad(1)}
+                  onClick={() => onOpen({ kind: 'note', id: n.id })}
+                  aria-current={here ? 'page' : undefined}
+                  title={n.id}
+                >
+                  <NoteGlyph />
+                  <span className="rail-scene-title">{n.title}</span>
+                  <span className="mono rail-status">{n.words.toLocaleString()}</span>
+                </button>
+              )
+            })}
+            <NewItem label="New sample" depth={1} onCreate={onNewSample} />
+          </>
+        )}
+      </div>
+    )
+  }
+
   const row = (label: string, r: Route, current: boolean, badge?: React.ReactNode): React.JSX.Element => (
     <button key={label} className={`rail-row${current ? ' current' : ''}`} onClick={() => onOpen(r)} aria-current={current ? 'page' : undefined}>
       <span className="rail-scene-title">{label}</span>
@@ -479,11 +521,15 @@ export function Rail({ tree, route, spend, job, chatOpen, onOpen, onNewChapter, 
         'Direction',
         '',
         DIRECTION_PAGES.map((p) =>
-          row(
-            p.title,
-            { kind: 'page', name: p.name },
-            is('page', (r) => r.kind === 'page' && r.name === p.name),
-            p.name === 'outline.md' && tree.divergedOutline ? <span className="mono rail-status orange">{tree.divergedOutline} diverged</span> : undefined
+          p.name === 'style.md' ? (
+            styleRows()
+          ) : (
+            row(
+              p.title,
+              { kind: 'page', name: p.name },
+              is('page', (r) => r.kind === 'page' && r.name === p.name),
+              p.name === 'outline.md' && tree.divergedOutline ? <span className="mono rail-status orange">{tree.divergedOutline} diverged</span> : undefined
+            )
           )
         )
       )}

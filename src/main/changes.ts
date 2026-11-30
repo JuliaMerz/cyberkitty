@@ -100,7 +100,7 @@ async function patch(id: string, fn: (c: ChangeSpec) => ChangeSpec): Promise<Cha
 export async function runChange(id: string): Promise<void> {
   const b = requireBook()
   const change = await patch(id, (c) => ({ ...c, status: 'rewriting' }))
-  const style = await b.readText('style.md')
+  const style = await b.styleText()
   const corrections = await recentCorrections(10)
   const lane = (await loadSettings()).lanes.writer
   // One book context for the whole run: the manuscript does not change until

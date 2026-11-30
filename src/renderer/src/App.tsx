@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { banList } from '@shared/tells'
-import { NOTEBOOK_PAGE, NOTEBOOK_TITLE, type BookTree, type JobStatus, type NavTarget, type NotePlace, type NoteRef, type PassageRef, type Place, type Settings, type SpendSummary } from '@shared/types'
+import { isSampleId, NOTEBOOK_PAGE, NOTEBOOK_TITLE, type BookTree, type JobStatus, type NavTarget, type NotePlace, type NoteRef, type PassageRef, type Place, type Settings, type SpendSummary } from '@shared/types'
 import { AppCtx, type AppApi } from './appContext'
 import { Rail, type DragItem, type MoveTarget } from './components/Rail'
 import { ScenePage } from './components/ScenePage'
@@ -9,6 +9,7 @@ import { DocPage } from './components/DocPage'
 import { VoicePage } from './components/VoicePage'
 import { ChapterPage } from './components/ChapterPage'
 import { NotePage } from './components/NotePage'
+import { SamplePage } from './components/SamplePage'
 import { FolderPage, PartPage } from './components/FolderPages'
 import { BiblePage, TimelinePage } from './components/BiblePage'
 import { AlertsPage } from './components/AlertsPage'
@@ -179,7 +180,9 @@ export function App(): React.JSX.Element {
       setPlace({ label: c ? `Chapter ${c.number}: ${c.title}` : 'Chapter', page: 'chapter', chapterId: route.chapterId })
     } else if (route.kind === 'page')
       setPlace({ label: route.name === NOTEBOOK_PAGE ? NOTEBOOK_TITLE : route.name.replace('.md', '').replace(/^./, (x) => x.toUpperCase()), page: 'page', pageName: route.name })
-    else if (route.kind === 'note') {
+    else if (route.kind === 'note' && isSampleId(route.id)) {
+      setPlace({ label: `${tree.samples.find((x) => x.id === route.id)?.title ?? 'a sample'} (a style sample)`, page: 'note', noteId: route.id })
+    } else if (route.kind === 'note') {
       const n = allNotes(tree).find((x) => x.id === route.id)
       setPlace({ label: `${n?.title ?? 'a note'} (a note)`, page: 'note', noteId: route.id, chapterId: tree.chapters.find((c) => c.id === n?.folder)?.id })
     }
@@ -191,7 +194,7 @@ export function App(): React.JSX.Element {
     [tree]
   )
 
-  const noteTitle = useCallback((id: string) => (tree ? allNotes(tree).find((n) => n.id === id)?.title : undefined) ?? id.split('/').pop() ?? id, [tree])
+  const noteTitle = useCallback((id: string) => (tree ? [...allNotes(tree), ...tree.samples].find((n) => n.id === id)?.title : undefined) ?? id.split('/').pop() ?? id, [tree])
 
   const api: AppApi | null = useMemo(
     () =>
@@ -339,7 +342,9 @@ export function App(): React.JSX.Element {
   } else if (route?.kind === 'chapter' && tree.chapters.some((c) => c.id === route.chapterId)) {
     page = <ChapterPage key={route.chapterId} chapter={tree.chapters.find((c) => c.id === route.chapterId)!} tree={tree} onTree={(t) => t && setTree(t)} />
   } else if (route?.kind === 'page') {
-    page = <DocPage key={route.name} name={route.name} reveal={reveal} />
+    page = <DocPage key={route.name} name={route.name} reveal={reveal} tree={tree} onTree={setTree} />
+  } else if (route?.kind === 'note' && tree.samples.some((n) => n.id === route.id)) {
+    page = <SamplePage key={route.id} sample={tree.samples.find((n) => n.id === route.id)!} reveal={reveal} onTree={setTree} />
   } else if (route?.kind === 'note' && allNotes(tree).some((n) => n.id === route.id)) {
     page = <NotePage key={route.id} note={allNotes(tree).find((n) => n.id === route.id)!} tree={tree} reveal={reveal} onTree={setTree} />
   } else if (route?.kind === 'part' && tree.parts.some((p) => p.id === route.id)) {
@@ -351,7 +356,7 @@ export function App(): React.JSX.Element {
   } else if (route?.kind === 'timeline') {
     page = <TimelinePage />
   } else if (route?.kind === 'alerts') {
-    page = <AlertsPage tree={tree} focusId={route.id} job={job} />
+    page = <AlertsPage tree={tree} focusId={route.id} job={job} onTree={setTree} />
   } else if (route?.kind === 'change') {
     page = <ChangePage key={route.id} id={route.id} />
   } else if (route?.kind === 'diagrams') {
@@ -398,6 +403,13 @@ export function App(): React.JSX.Element {
           onNewNoteFolder={(name, parent) => void newNoteFolder(name, parent)}
           onNewScene={(chapterId, title) => void newScene(chapterId, title)}
           onNewNote={(title, place) => void newNote(title, place)}
+          onNewSample={(title) =>
+            void ck.createSample(title).then((r) => {
+              setTree(r.tree)
+              setReveal(null)
+              setRoute({ kind: 'note', id: r.id })
+            })
+          }
           onNewBook={() => void ck.createBookDialog().then(opened)}
           onOpenBook={() => void ck.openBookDialog().then(opened)}
           onCloseBook={() => void closeBook()}

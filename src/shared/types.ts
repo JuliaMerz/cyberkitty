@@ -52,7 +52,7 @@ export const DIRECTION_PAGES: Array<{ name: PageName; title: string; hint: strin
   { name: 'tropes.md', title: 'Tropes', hint: 'Each trope the book uses, and whether it is played straight or turned.' },
   { name: 'characters.md', title: 'Characters', hint: 'Who each person is, what they want, how they talk, and their arc.' },
   { name: 'outline.md', title: 'Outline', hint: 'The planned shape of the story, as loose or as tight as you like.' },
-  { name: 'style.md', title: 'Style', hint: 'Samples, description and ban list. Goes into every writing prompt.' }
+  { name: 'style.md', title: 'Style', hint: 'Your samples (pages of your own prose, listed here), a description and a ban list. All of it goes into every writing prompt.' }
 ]
 
 /** A Markdown document the app edits: one file of a scene, a chapter's intent, a book page, or a note. */
@@ -71,6 +71,19 @@ export function docKey(ref: DocRef): string {
 export const NOTES_DIR = 'notes'
 /** A note woven into the manuscript: numbered like a scene or chapter, ending in .note.md. */
 export const NOTE_EXT = '.note.md'
+
+/**
+ * Style samples: the author's own prose for the writer to match, one Markdown
+ * page each in style/ beside style.md. They are addressed like notes
+ * (`DocRef { kind: 'note', id: 'style/…' }`), since a sample is a plain page
+ * by its path, but they are never part of the Notes section or of the book.
+ */
+export const STYLE_DIR = 'style'
+
+export function isSampleId(id: string): boolean {
+  const parts = id.split('/')
+  return parts.length === 2 && parts[0] === STYLE_DIR && !!parts[1] && !parts[1].startsWith('.') && parts[1].endsWith('.md')
+}
 
 /**
  * A note: the author's scratch work, never part of the book. It lives in the
@@ -208,6 +221,8 @@ export interface BookTree {
   divergedOutline: number
   /** Lines Claude wrote in its notebook that the author has not seen yet. */
   notebookFresh: number
+  /** Style samples (style/*.md), by file name. */
+  samples: NoteRef[]
 }
 
 export interface DocContent {
@@ -573,6 +588,11 @@ export interface CkApi {
   moveScene(sceneId: string, chapterId: string, after: string | null): Promise<{ tree: BookTree; sceneId: string }>
   renameScene(sceneId: string, title: string): Promise<BookTree>
   createNote(title: string, place: NotePlace): Promise<{ tree: BookTree; noteId: string }>
+  /** Style samples: pages of the author's prose in style/. */
+  createSample(title: string, body?: string): Promise<{ tree: BookTree; id: string }>
+  removeSample(id: string): Promise<BookTree>
+  importSamplesDialog(): Promise<{ tree: BookTree; ids: string[] } | null>
+  samplesFromStylePage(): Promise<{ tree: BookTree; ids: string[] }>
   moveNote(noteId: string, place: NotePlace): Promise<{ tree: BookTree; noteId: string }>
   /** A note in a chapter becomes the notes of a new scene in its place. */
   noteToScene(noteId: string): Promise<{ tree: BookTree; sceneId: string }>

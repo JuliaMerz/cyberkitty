@@ -8,7 +8,7 @@ import path from 'node:path'
 import Anthropic from '@anthropic-ai/sdk'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { writerSystem } from '@shared/prompts'
-import { filledStyle, STYLE_TEMPLATE, styleHasVoice } from '@shared/style'
+import { filledStyle, SAMPLES_HINT, STYLE_TEMPLATE, styleHasVoice } from '@shared/style'
 import type { DocRef } from '@shared/types'
 import { DraftJob } from '../src/main/drafts'
 import { describeError } from '../src/main/gateway'
@@ -147,7 +147,10 @@ describe('the starter style page', () => {
   })
 
   it('keeps what the author wrote, including over Windows line endings', () => {
-    const md = STYLE_TEMPLATE.replace('Paste a few thousand words of your own prose here. A finished short story is a good start. Claude matches these more closely than anything you write about them.', 'The tide went out and took the jetty with it.').replace(/\n/g, '\r\n')
+    // A book from before sample pages: its starter page had a Samples section with instructions.
+    const old = STYLE_TEMPLATE.replace('# Style\n\n', `# Style\n\n## Samples\n\n${SAMPLES_HINT}\n\n`)
+    expect(styleHasVoice(old)).toBe(false)
+    const md = old.replace(SAMPLES_HINT, 'The tide went out and took the jetty with it.').replace(/\n/g, '\r\n')
     expect(styleHasVoice(md)).toBe(true)
     const page = filledStyle(md)
     expect(page).toContain('## Samples\n\nThe tide went out')

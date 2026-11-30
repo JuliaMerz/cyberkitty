@@ -89,7 +89,7 @@ export function markAt(ref: DocRef, quote?: string): MarkKind | null {
 }
 
 export function refLabel(ref: DocRef, app: Pick<AppApi, 'sceneTitle' | 'noteTitle'>): string {
-  if (ref.kind === 'note') return `${app.noteTitle(ref.id)}, a note`
+  if (ref.kind === 'note') return `${app.noteTitle(ref.id)}, ${ref.id.startsWith('style/') ? 'a style sample' : 'a note'}`
   if (ref.kind === 'scene') return `${app.sceneTitle(ref.sceneId)}${ref.file === 'notes' ? ', notes' : ''}`
   if (ref.kind === 'chapter') return 'Chapter intent'
   return ref.name.replace(/\.md$/, '').replace(/^./, (c) => c.toUpperCase())

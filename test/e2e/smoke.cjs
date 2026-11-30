@@ -383,6 +383,28 @@ const shots = process.env.SHOTS || fs.mkdtempSync(path.join(os.tmpdir(), 'ck-sho
   await win.screenshot({ path: path.join(shots, '23-style-from-voice.png') })
   assert.ok(fs.readFileSync(path.join(book, '.cyberkitty/corrections.jsonl'), 'utf8').includes('Gulls first.'), 'the edit is a correction')
 
+  // Style samples are pages of their own: one made from the style page, listed there and under Style in the rail.
+  await win.waitForSelector('.samples-panel')
+  await win.click('.samples-new')
+  await win.waitForSelector('.crumb-current:has-text("New sample")')
+  await win.locator('.single-pane .cm-content').click()
+  await win.keyboard.press('Control+End')
+  await win.keyboard.type('The tide went out and took the jetty with it.')
+  const samplePath = path.join(book, 'style/new-sample.md')
+  await waitFor(() => fs.existsSync(samplePath) && fs.readFileSync(samplePath, 'utf8').includes('took the jetty'), 'the sample is a file of its own')
+  await win.waitForSelector('.rail-sample:has-text("New sample")')
+  await win.click('.crumb-parent:has-text("Style")')
+  await win.waitForSelector('.sample-card:has-text("New sample")')
+  // Samples still written on the page move out into pages of their own.
+  fs.writeFileSync(stylePath, fs.readFileSync(stylePath, 'utf8').replace('## Samples\n\n', '## Samples\n\n### Rain\n\nIt rained all week.\n\n'))
+  await win.waitForSelector('.samples-move', { timeout: 10000 })
+  await win.screenshot({ path: path.join(shots, '23b-style-samples.png') })
+  await win.click('.samples-move')
+  await win.waitForSelector('.crumb-current:has-text("Rain")')
+  assert.match(fs.readFileSync(path.join(book, 'style/rain.md'), 'utf8'), /^# Rain\n\nIt rained all week\.\n$/)
+  assert.ok(!fs.readFileSync(stylePath, 'utf8').includes('It rained all week.'), 'the style page no longer holds the moved sample')
+  assert.match(fs.readFileSync(stylePath, 'utf8'), /## Description\n\nShort sentences, mostly\./)
+
   await win.click('.rail-chapter-title')
   await menuClick('New Scene…')
   await win.fill('.modal input', 'The Letter')

@@ -11,10 +11,6 @@ export const DESCRIPTION_HINT = 'How your prose works: rhythm, diction, point of
 
 export const STYLE_TEMPLATE = `# Style
 
-## Samples
-
-${SAMPLES_HINT}
-
 ## Description
 
 ${DESCRIPTION_HINT}
@@ -52,4 +48,74 @@ export function styleHasVoice(md: string | null): boolean {
 /** Whether the page carries reference passages from Find a voice. */
 export function hasReferences(md: string | null): boolean {
   return /^##\s+reference passages\s*$/im.test(md ?? '')
+}
+
+export interface SamplePage {
+  id: string
+  title: string
+  text: string
+}
+
+/** A sample's prose as it goes under the style page: no title, and its own headings below the sample's. */
+function sampleBody(text: string): string {
+  return text
+    .replace(/\r\n/g, '\n')
+    .replace(/^\s*#\s[^\n]*\n?/, '')
+    .replace(/^#{1,6}\s/gm, '#### ')
+    .trim()
+}
+
+/**
+ * The style page as every Claude reads it: style.md with each sample page
+ * (style/*.md) under its Samples heading, after any samples written on the
+ * page itself. A book whose page has no Samples heading gets one after the
+ * title. Sample pages with no words add nothing.
+ */
+export function composeStyle(md: string | null, samples: SamplePage[]): string | null {
+  const blocks = samples.map((x) => ({ x, body: sampleBody(x.text) })).filter((b) => b.body).map((b) => `### ${b.x.title} (${b.x.id})\n\n${b.body}`)
+  if (!blocks.length) return md
+  const base = (md ?? '# Style\n').replace(/\r\n/g, '\n')
+  const heading = /^##\s+samples\s*$/im.exec(base)
+  if (heading) {
+    const start = heading.index + heading[0].length
+    const next = base.slice(start).search(/^##\s/m)
+    const at = next === -1 ? base.length : start + next
+    const rest = base.slice(at)
+    return `${base.slice(0, at).replace(/\s*$/, '')}\n\n${blocks.join('\n\n')}\n${rest ? `\n${rest}` : ''}`
+  }
+  const title = /^#\s[^\n]*\n?/.exec(base)
+  const at = title ? title[0].length : 0
+  const rest = base.slice(at).replace(/^\n+/, '')
+  return `${base.slice(0, at).replace(/\s*$/, '')}${at ? '\n\n' : ''}## Samples\n\n${blocks.join('\n\n')}\n${rest ? `\n${rest}` : ''}`
+}
+
+/**
+ * Samples written on style.md itself, under its Samples heading, to move into
+ * pages of their own: one per ### heading there, or one for the whole section
+ * when it has none. `rest` is the page without them. Null when the section
+ * holds nothing but the starter instructions.
+ */
+export function inlineSamples(md: string | null): { samples: Array<{ title: string; text: string }>; rest: string } | null {
+  if (!md) return null
+  const text = md.replace(/\r\n/g, '\n')
+  const heading = /^##\s+samples\s*$/im.exec(text)
+  if (!heading) return null
+  const start = heading.index + heading[0].length
+  const next = text.slice(start).search(/^##\s/m)
+  const end = next === -1 ? text.length : start + next
+  const body = text.slice(start, end).split(SAMPLES_HINT).join('').trim()
+  if (!body) return null
+  const parts = body.split(/^(?=###\s)/m).map((p) => p.trim()).filter(Boolean)
+  const samples: Array<{ title: string; text: string }> = []
+  let n = 0
+  for (const p of parts) {
+    const h = /^###\s+([^\n]*)\n?/.exec(p)
+    const words = (h ? p.slice(h[0].length) : p).trim()
+    if (!words) continue
+    n++
+    samples.push({ title: h?.[1].trim() || (parts.length > 1 ? `Sample ${n}` : 'Samples from the style page'), text: words })
+  }
+  if (!samples.length) return null
+  const rest = `${text.slice(0, heading.index).replace(/\s*$/, '')}\n\n${text.slice(end).replace(/^\n+/, '')}`.replace(/\n{3,}/g, '\n\n').replace(/^\n+/, '')
+  return { samples, rest: rest.endsWith('\n') ? rest : `${rest}\n` }
 }

@@ -112,7 +112,7 @@ export async function writeUpVoice(): Promise<VoiceSession> {
   const res = await structured<{ description: string; references: number[]; ban: string[] }>({
     lane: (await loadSettings()).lanes.planner,
     system: jobSystem(VOICE_WRITEUP_INSTRUCTIONS),
-    user: `${await directionText()}\n\n<style_page>\n${(await requireBook().readPage('style.md')).trim() || '(empty)'}\n</style_page>\n\n${sessionXml(s)}\n\n<task>Write up the voice.</task>`,
+    user: `${await directionText()}\n\n<style_page>\n${((await requireBook().styleText()) ?? '').trim() || '(empty)'}\n</style_page>\n\n${sessionXml(s)}\n\n<task>Write up the voice.</task>`,
     schema: VOICE_WRITEUP_SCHEMA,
     maxTokens: 8000,
     fakeKey: 'voice-writeup'

@@ -31,7 +31,7 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { describeEdits } from '@shared/edits'
-import { DIRECTION_PAGES, docKey, isNotebookFresh, NOTEBOOK_PAGE, type BibleEntry, type DocRef, type MarkRecord, type PageName } from '@shared/types'
+import { DIRECTION_PAGES, docKey, isNotebookFresh, isSampleId, NOTEBOOK_PAGE, type BibleEntry, type DocRef, type MarkRecord, type PageName } from '@shared/types'
 import { bibleLine } from './context'
 import { META, markListeners, type Book } from './project'
 import { requireBook, state } from './state'
@@ -139,13 +139,14 @@ async function readDocs(): Promise<Doc[]> {
     }
   }
   for (const n of await b.notes()) out.push({ ref: { kind: 'note', id: n.id }, label: `the note “${n.title}” (${n.id})`, text: n.text })
+  for (const n of await b.samples()) out.push({ ref: { kind: 'note', id: n.id }, label: `the style sample “${n.title}” (${n.id})`, text: n.text })
   return out
 }
 
 function labelOf(ref: DocRef): string {
   const known = baseline?.docs.get(docKey(ref))?.label
   if (known) return known
-  if (ref.kind === 'note') return `the note ${ref.id}`
+  if (ref.kind === 'note') return isSampleId(ref.id) ? `the style sample ${ref.id}` : `the note ${ref.id}`
   return ref.kind === 'page' ? pageLabel(ref.name) : ref.kind === 'chapter' ? `the intent of ${ref.chapterId}` : `the ${ref.file} of ${ref.sceneId}`
 }
 

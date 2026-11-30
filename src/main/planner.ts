@@ -10,6 +10,7 @@ import { z } from 'zod'
 import { makeAnchor, paragraphs, resolveAnchor } from '@shared/anchors'
 import { CYBERKITTY_BRIEFING } from '@shared/briefing'
 import { linkFor } from '@shared/links'
+import { isSampleId } from '@shared/types'
 import type { BibleType, ChatEntry, DocRef, MarkRecord, PageName, PassageRef, Place, SceneFile, WebSource } from '@shared/types'
 import { agentTurn, describeError, isAbort, isBadRequest, isWebDisabled, webTools, type SystemBlocks, type WebUse } from './gateway'
 import { foldChat, pendingChat, searchChat } from './chatmemory'
@@ -59,7 +60,7 @@ const HELP_LEVEL: Record<string, string> = {
 
 const docSchema = {
   type: 'object',
-  description: 'Which document: a scene file (scene_id and file), a chapter intent (chapter_id), a book page (page), or a note (note_id, its path as in the snapshot).',
+  description: 'Which document: a scene file (scene_id and file), a chapter intent (chapter_id), a book page (page), or a note or style sample (note_id, its path as in the snapshot).',
   properties: {
     scene_id: { type: 'string' },
     file: { type: 'string', enum: ['notes', 'prose'] },
@@ -79,7 +80,7 @@ const zDoc = z.object({
 
 function toRef(d: z.infer<typeof zDoc>): DocRef {
   if (d.note_id) {
-    if (!isNoteId(d.note_id)) throw new Error(`${d.note_id} is not a note. Notes are under notes/, or end in .note.md in the manuscript.`)
+    if (!isNoteId(d.note_id) && !isSampleId(d.note_id)) throw new Error(`${d.note_id} is not a note. Notes are under notes/, or end in .note.md in the manuscript; style samples are style/….md.`)
     return { kind: 'note', id: d.note_id }
   }
   if (d.scene_id) return { kind: 'scene', sceneId: d.scene_id, file: (d.file ?? 'notes') as SceneFile }
@@ -323,7 +324,7 @@ export async function runTool(name: string, raw: unknown, chatId: string, signal
         .object({ doc: zDoc, quote: z.string().optional(), after_quote: z.string().optional(), replacement: z.string().optional(), text: z.string().optional(), note: z.string().default('') })
         .parse(input)
       const ref = toRef(p.doc)
-      if (ref.kind === 'scene' && ref.file === 'prose') throw new Error('Prose is the writer’s job. Use rewrite_prose or draft_prose with a brief.')
+      checkPlanning(ref)
       const insert = name === 'suggest_insert'
       const quote = insert ? (p.after_quote ?? '') : (p.quote ?? '')
       const replacement = insert ? (p.text ?? '') : (p.replacement ?? '')
@@ -499,7 +500,7 @@ export async function runTool(name: string, raw: unknown, chatId: string, signal
 async function label(ref: DocRef): Promise<string> {
   if (ref.kind === 'page') return ref.name.replace(/\.md$/, '')
   if (ref.kind === 'chapter') return (await requireBook().tree()).chapters.find((c) => c.id === ref.chapterId)?.title ?? 'the chapter'
-  if (ref.kind === 'note') return `the note “${(await requireBook().readNote(ref.id))?.title ?? ref.id}”`
+  if (ref.kind === 'note') return `the ${isSampleId(ref.id) ? 'style sample' : 'note'} “${(await requireBook().readNote(ref.id))?.title ?? ref.id}”`
   const s = (await requireBook().scenes()).find((x) => x.id === ref.sceneId)
   return `${s?.title ?? 'the scene'} ${ref.file}`
 }
@@ -700,7 +701,7 @@ async function turn(text: string, place: Place, passages: PassageRef[]): Promise
     const stopped = s.stopped
     s.stopped = undefined
     const passageXml = passages.length
-      ? `<attached_passages>\n${passages.map((p) => `<passage doc="${p.ref.kind === 'scene' ? `${p.ref.sceneId} ${p.ref.file}` : p.ref.kind === 'page' ? p.ref.name : p.ref.kind === 'note' ? `note ${p.ref.id}` : p.ref.chapterId}">${p.quote}</passage>`).join('\n')}\n</attached_passages>`
+      ? `<attached_passages>\n${passages.map((p) => `<passage doc="${p.ref.kind === 'scene' ? `${p.ref.sceneId} ${p.ref.file}` : p.ref.kind === 'page' ? p.ref.name : p.ref.kind === 'note' ? `${isSampleId(p.ref.id) ? 'style sample' : 'note'} ${p.ref.id}` : p.ref.chapterId}">${p.quote}</passage>`).join('\n')}\n</attached_passages>`
       : ''
     // What happened since the last reply comes first; the author's message last.
     const content: BetaContentBlockParam[] = [

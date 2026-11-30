@@ -24,8 +24,8 @@ import path from 'node:path'
 import { healMarks } from '@shared/anchors'
 import { firstHeading, humanize, slugify } from '@shared/notes'
 import { byName, keyBetween } from '@shared/order'
-import { STYLE_TEMPLATE } from '@shared/style'
-import { isNotebookFresh, NOTE_EXT, NOTEBOOK_PAGE, NOTEBOOK_TEMPLATE, NOTES_DIR, type BookTree, type ChapterRef, type DocContent, type DocRef, type MarkRecord, type NotePlace, type NoteRef, type PageName, type PartRef, type Placement, type SceneFile, type SceneRef, type Sidecar } from '@shared/types'
+import { composeStyle, inlineSamples, STYLE_TEMPLATE } from '@shared/style'
+import { isNotebookFresh, isSampleId, NOTE_EXT, NOTEBOOK_PAGE, NOTEBOOK_TEMPLATE, NOTES_DIR, type BookTree, type ChapterRef, type DocContent, type DocRef, type MarkRecord, type NotePlace, type NoteRef, type PageName, type PartRef, type Placement, type SceneFile, type SceneRef, type Sidecar, STYLE_DIR } from '@shared/types'
 
 export const MANUSCRIPT = 'manuscript'
 export const META = '.cyberkitty'
@@ -133,7 +133,7 @@ export class Book {
 
   docPath(ref: DocRef): string {
     if (ref.kind === 'note') {
-      if (!isNoteId(ref.id)) throw new Error(`Not a note: ${ref.id}`)
+      if (!isNoteId(ref.id) && !isSampleId(ref.id)) throw new Error(`Not a note: ${ref.id}`)
       return this.abs(ref.id)
     }
     if (ref.kind === 'scene') return this.scenePath(ref.sceneId, ref.file)
@@ -245,7 +245,7 @@ export class Book {
   }
 
   async readNote(id: string): Promise<NoteText | null> {
-    if (!isNoteId(id)) return null
+    if (!isNoteId(id) && !isSampleId(id)) return null
     const text = await readOrNull(this.abs(id))
     return text === null ? null : { id, title: noteTitle(id, text), folder: noteFolder(id), text }
   }
@@ -320,8 +320,65 @@ export class Book {
       order: (await this.orderIn(MANUSCRIPT, notes, folders)).map((x) => x.id),
       openAlerts: 0,
       divergedOutline: 0,
-      notebookFresh: (await this.readDoc({ kind: 'page', name: NOTEBOOK_PAGE })).marks.filter(isNotebookFresh).length
+      notebookFresh: (await this.readDoc({ kind: 'page', name: NOTEBOOK_PAGE })).marks.filter(isNotebookFresh).length,
+      samples: (await this.samples()).map(noteRef)
     }
+  }
+
+  // ---- Style samples: the author's prose, one page each in style/ ----------
+
+  /** Every sample page, by file name. */
+  async samples(): Promise<NoteText[]> {
+    const out: NoteText[] = []
+    const entries = (await listDir(this.abs(STYLE_DIR))).filter((e) => e.isFile() && isSampleId(`${STYLE_DIR}/${e.name}`)).sort((a, b) => byName(a.name, b.name))
+    for (const e of entries) {
+      const id = `${STYLE_DIR}/${e.name}`
+      const text = (await readOrNull(this.abs(id))) ?? ''
+      out.push({ id, title: noteTitle(id, text), folder: STYLE_DIR, text })
+    }
+    return out
+  }
+
+  /** The style page as every Claude reads it: style.md with the sample pages under its Samples heading. */
+  async styleText(): Promise<string | null> {
+    return composeStyle(await this.readText('style.md'), await this.samples())
+  }
+
+  /** A new sample page holding `body`, titled; returns its id. */
+  async createSample(title: string, body = ''): Promise<string> {
+    const name = title.trim() || 'Sample'
+    const id = await this.freeName(STYLE_DIR, (i) => `${slugify(name) || 'sample'}${i > 1 ? `-${i}` : ''}.md`, (x) => exists(this.abs(x)))
+    await fs.mkdir(this.abs(STYLE_DIR), { recursive: true })
+    await atomicWrite(this.abs(id), `# ${name}\n\n${body.trim() ? `${body.trim()}\n` : ''}`)
+    return id
+  }
+
+  /** Remove a sample page and what the app kept for it. History still has it. */
+  async removeSample(id: string): Promise<void> {
+    if (!isSampleId(id)) throw new Error(`Not a style sample: ${id}`)
+    await fs.rm(this.abs(id), { force: true })
+    await fs.rm(this.sidecarPath({ kind: 'note', id }), { force: true })
+  }
+
+  /** Bring in files of the author's prose as sample pages, one each: a title from the first heading, else the file name. */
+  async importSamples(files: string[]): Promise<string[]> {
+    const ids: string[] = []
+    for (const file of [...files].sort()) {
+      const text = (await fs.readFile(file, 'utf8')).replace(/\r\n/g, '\n')
+      const title = firstHeading(text) ?? path.basename(file).replace(/\.(md|markdown|txt)$/i, '').replace(/^\d+[-_ ]*/, '').replace(/[-_]+/g, ' ')
+      ids.push(await this.createSample(title, text.replace(/^\s*#\s[^\n]*\n?/, '')))
+    }
+    return ids
+  }
+
+  /** Move the samples written on style.md itself into pages of their own; style.md keeps the rest. Returns the new ids. */
+  async samplesFromStylePage(): Promise<string[]> {
+    const split = inlineSamples(await this.readText('style.md'))
+    if (!split) return []
+    const ids: string[] = []
+    for (const x of split.samples) ids.push(await this.createSample(x.title, x.text))
+    await atomicWrite(this.abs('style.md'), split.rest)
+    return ids
   }
 
   /**
@@ -630,7 +687,7 @@ export class Book {
   refForPath(abs: string): DocRef | null {
     const rel = path.relative(this.root, abs).split(path.sep).join('/')
     if (!rel.includes('/') && rel.endsWith('.md')) return { kind: 'page', name: rel as PageName }
-    if (isNoteId(rel)) return { kind: 'note', id: rel }
+    if (isNoteId(rel) || isSampleId(rel)) return { kind: 'note', id: rel }
     if (!rel.startsWith(MANUSCRIPT + '/')) return null
     if (rel.endsWith(`/${PART_FILE}`)) return null
     if (rel.endsWith('/chapter.md')) return { kind: 'chapter', chapterId: rel.slice(0, -'/chapter.md'.length) }
