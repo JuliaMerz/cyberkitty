@@ -32,6 +32,7 @@ const api: CkApi = {
   moveNoteFolder: (id, parent, name) => inv('book:move-note-folder', id, parent, name),
   removeFolder: (id) => inv('book:remove-folder', id),
   createScene: (chapterId, title) => inv('book:create-scene', chapterId, title),
+  moveScene: (sceneId, chapterId, after) => inv('book:move-scene', sceneId, chapterId, after),
   renameScene: (sceneId, title) => inv('book:rename-scene', sceneId, title),
   createNote: (title, place) => inv('book:create-note', title, place),
   moveNote: (noteId, place) => inv('book:move-note', noteId, place),

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { banList } from '@shared/tells'
 import { NOTEBOOK_PAGE, NOTEBOOK_TITLE, type BookTree, type JobStatus, type NavTarget, type NotePlace, type NoteRef, type PassageRef, type Place, type Settings, type SpendSummary } from '@shared/types'
 import { AppCtx, type AppApi } from './appContext'
-import { Rail } from './components/Rail'
+import { Rail, type DragItem, type MoveTarget } from './components/Rail'
 import { ScenePage } from './components/ScenePage'
 import { SettingsPage } from './components/SettingsPage'
 import { DocPage } from './components/DocPage'
@@ -226,6 +226,46 @@ export function App(): React.JSX.Element {
     setRoute({ kind: 'chapter', chapterId: r.chapterId })
   }
 
+  /** Drag to move in the rail. The page that is open follows the item (or the folder around it) to its new id. */
+  async function moveItem(item: DragItem, to: MoveTarget): Promise<string | null> {
+    try {
+      let r: { tree: BookTree; id: string }
+      if (item.kind === 'scene') {
+        if (to.to !== 'chapter') return null
+        const x = await ck.moveScene(item.id, to.chapterId, to.after)
+        r = { tree: x.tree, id: x.sceneId }
+      } else if (item.kind === 'note') {
+        const place: NotePlace =
+          to.to === 'notes'
+            ? { where: 'notes', folder: to.folder }
+            : to.to === 'chapter'
+              ? { where: 'manuscript', chapterId: to.chapterId, after: to.after }
+              : { where: 'manuscript', partId: to.parent === 'manuscript' ? undefined : to.parent, after: to.after }
+        const x = await ck.moveNote(item.id, place)
+        r = { tree: x.tree, id: x.noteId }
+      } else if (item.kind === 'noteFolder') {
+        if (to.to !== 'notes') return null
+        r = await ck.moveNoteFolder(item.id, to.folder)
+      } else {
+        if (to.to !== 'manuscript') return null
+        r = await ck.moveFolder(item.id, { parent: to.parent, after: to.after })
+      }
+      setTree(r.tree)
+      const from = item.id
+      const swap = (id: string): string => (id === from || id.startsWith(`${from}/`) ? r.id + id.slice(from.length) : id)
+      setRoute((cur) => {
+        if (!cur || from === r.id) return cur
+        if (cur.kind === 'scene') return { ...cur, sceneId: swap(cur.sceneId) }
+        if (cur.kind === 'chapter') return { ...cur, chapterId: swap(cur.chapterId) }
+        if (cur.kind === 'note' || cur.kind === 'part' || cur.kind === 'folder') return { ...cur, id: swap(cur.id) }
+        return cur
+      })
+      return null
+    } catch (err) {
+      return err instanceof Error ? err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(err)
+    }
+  }
+
   async function newPart(title: string): Promise<void> {
     const r = await ck.createPart(title)
     setTree(r.tree)
@@ -361,6 +401,7 @@ export function App(): React.JSX.Element {
           onNewBook={() => void ck.createBookDialog().then(opened)}
           onOpenBook={() => void ck.openBookDialog().then(opened)}
           onCloseBook={() => void closeBook()}
+          onMove={moveItem}
           onToggleChat={() =>
             setChatOpen((o) => {
               store('chatOpen', !o)

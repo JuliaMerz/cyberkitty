@@ -11,7 +11,7 @@ import { state } from '../src/main/state'
 import { resetLog } from '../src/main/eventlog'
 import { bookContextFor, resetSnapshots } from '../src/main/snapshot'
 import { manuscriptMarkdown } from '../src/main/export'
-import { moveManuscriptFolder, moveNoteFolder, replaceIds } from '../src/main/folders'
+import { moveManuscriptFolder, moveNoteFolder, replaceIds, rewriteIds } from '../src/main/folders'
 import { chatStore, summaryStore } from '../src/main/stores'
 
 const CH = 'manuscript/01-the-harbor'
@@ -99,6 +99,32 @@ describe('parts', () => {
     expect((await b.tree()).order[0]).toBe(back)
     await b.removeEmptyFolder(part)
     expect((await b.tree()).parts).toEqual([])
+  })
+
+  it('moves a scene within its chapter and into another, with its sidecar and ids', async () => {
+    const [arrival, customs] = (await b.scenes()).filter((s) => s.chapterId === CH).map((s) => s.id)
+    const sidecar = path.join(b.root, '.cyberkitty/scenes/01-the-harbor')
+    mkdirSync(sidecar, { recursive: true })
+    writeFileSync(path.join(sidecar, '02-the-customs-shed.json'), JSON.stringify({ version: 1, marks: [] }))
+    await summaryStore.update(() => ({ [customs]: { text: 'The shed.', at: '', seen: true } as never }))
+    // To the top of its chapter: a number before the first scene, nothing else renamed.
+    const top = await b.moveScene(customs, CH, null)
+    await rewriteIds(customs, top)
+    expect(top).not.toBe(customs)
+    expect((await b.scenes()).filter((s) => s.chapterId === CH).map((s) => s.id)).toEqual([top, arrival])
+    expect(existsSync(path.join(b.root, `${top}.notes.md`))).toBe(true)
+    expect(existsSync(path.join(sidecar, `${top.split('/').pop()}.json`))).toBe(true)
+    expect(Object.keys(await summaryStore.read())).toEqual([top])
+    // Into another chapter, after its last scene.
+    const other = await b.createChapter('The Island')
+    const first = await b.createScene(other, 'Landfall')
+    const there = await b.moveScene(top, other, first)
+    await rewriteIds(top, there)
+    expect((await b.scenes()).filter((s) => s.chapterId === other).map((s) => s.id)).toEqual([first, there])
+    expect(readFileSync(path.join(b.root, `${there}.notes.md`), 'utf8')).toMatch(/^# The Customs Shed/m)
+    expect(Object.keys(await summaryStore.read())).toEqual([there])
+    // Dropped where it already is: nothing moves.
+    expect(await b.moveScene(there, other, first)).toBe(there)
   })
 
   it('shows parts to Claude and in the export', async () => {

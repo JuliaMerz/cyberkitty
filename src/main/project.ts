@@ -536,6 +536,31 @@ export class Book {
     return id
   }
 
+  /** Move a scene to another spot in its chapter, or into another chapter. Its notes, prose and marks go with it; returns its new id. */
+  async moveScene(sceneId: string, chapterId: string, after: string | null | undefined): Promise<string> {
+    const present: SceneFile[] = []
+    for (const f of ['notes', 'prose'] as const) if (await exists(this.scenePath(sceneId, f))) present.push(f)
+    if (!present.length) throw new Error(`No such scene: ${sceneId}`)
+    if (!(await this.isChapter(chapterId))) throw new Error(`No such chapter: ${chapterId}`)
+    if (after === sceneId) return sceneId
+    const key = await this.slotKey(chapterId, after, sceneId)
+    const slug = (sceneId.split('/').pop() ?? '').replace(/^\d+[a-z]*-/, '') || 'untitled'
+    const to = await this.freeName(chapterId, (i) => `${key}-${slug}${i > 1 ? `-${i}` : ''}`, async (x) => (await exists(this.scenePath(x, 'notes'))) || (await exists(this.scenePath(x, 'prose'))), sceneId)
+    if (to === sceneId) return sceneId
+    for (const f of present) {
+      await fs.mkdir(path.dirname(this.scenePath(to, f)), { recursive: true })
+      await fs.rename(this.scenePath(sceneId, f), this.scenePath(to, f))
+    }
+    // One sidecar holds both files' marks.
+    const from = this.sidecarPath({ kind: 'scene', sceneId, file: 'prose' })
+    if (await exists(from)) {
+      const dst = this.sidecarPath({ kind: 'scene', sceneId: to, file: 'prose' })
+      await fs.mkdir(path.dirname(dst), { recursive: true })
+      await fs.rename(from, dst)
+    }
+    return to
+  }
+
   /** Rename by rewriting the title heading; the file name stays, so links and history hold. */
   async renameScene(sceneId: string, title: string): Promise<void> {
     for (const file of ['prose', 'notes'] as const) {
