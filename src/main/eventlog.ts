@@ -195,6 +195,26 @@ function marksWritten(book: Book, ref: DocRef, marks: MarkRecord[]): void {
 }
 markListeners.add(marksWritten)
 
+/** Marks Claude took away itself (a withdrawn or revised suggestion, shades merged by a direct write): never reported as the author's doing. */
+const claudesRemovals = new Set<string>()
+
+export function forgetMarks(ref: DocRef, ids: string[]): void {
+  const seen = known?.get(docKey(ref))
+  for (const id of ids) {
+    seen?.delete(id)
+    claudesRemovals.add(id)
+  }
+}
+
+/** Marks Claude put on a page that the caller logs in its own words, so the sidecar write does not log them again. */
+export function knowMarks(ref: DocRef, records: MarkRecord[]): void {
+  if (!known) return
+  const key = docKey(ref)
+  const seen = known.get(key) ?? new Map<string, MarkRecord>()
+  known.set(key, seen)
+  for (const m of tracked(records).values()) seen.set(m.id, m)
+}
+
 /** Bible entries the log reports: the ones people or the planner wrote, not those settling derives from the text (the edits behind them are logged). */
 function bibleLines(all: BibleEntry[]): Map<string, string> {
   return new Map(all.filter((e) => (e.source.kind !== 'text' || e.corrected) && (e.source.kind !== 'idea' || e.source.status !== 'dismissed')).map((e) => [e.id, bibleLine(e)]))
@@ -298,6 +318,7 @@ async function compare(): Promise<void> {
     for (const [id, m] of candidates.get(key) ?? []) {
       if (current.has(id)) continue
       known.get(key)?.delete(id)
+      if (claudesRemovals.delete(id)) continue
       if (m.kind === 'suggested' && m.replacement !== undefined) {
         const taken = doc.text.includes(m.replacement.trim())
         logEvent('author', `The author ${taken ? 'accepted' : 'did not take'} a suggestion in ${doc.label}: “${quoteOf(m.replacement)}”${m.insert === 'after' ? '' : ` in place of “${quoteOf(m.anchor.quote)}”`}`, { kind: 'review' })

@@ -70,13 +70,18 @@ export function requireBook(): Book {
   return state.book
 }
 
-/** Write a document on the author's behalf, remembering it so the watcher stays quiet. */
-export async function writeDoc(ref: DocRef, text: string): Promise<void> {
+/**
+ * Write a document on the author's behalf, remembering it so the watcher stays quiet.
+ * `base` is the text the change was made from, so an open editor can keep typing
+ * that arrived since; `marks`, when given, is the document's whole set of marks
+ * after the write, which an open editor takes in place of its own.
+ */
+export async function writeDoc(ref: DocRef, text: string, opts: { base?: string; marks?: MarkRecord[] } = {}): Promise<void> {
   const b = requireBook()
   state.lastWritten.set(b.docPath(ref), text)
   await b.writeDoc(ref, text)
   // An open editor must see a change it did not make.
-  if (state.openDocs.has(docKey(ref))) send('file-changed', { key: docKey(ref), text })
+  if (state.openDocs.has(docKey(ref))) send('file-changed', { key: docKey(ref), text, ...opts })
 }
 
 /** Put marks on a document: through the UI if it is open there, else into its sidecar. */

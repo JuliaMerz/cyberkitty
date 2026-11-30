@@ -94,6 +94,7 @@ const api: CkApi = {
   onDraftDone: (cb) => listen('draft-done', cb),
   onFileChanged: (cb) => listen('file-changed', cb),
   onMarksAdded: (cb) => listen('marks-added', cb),
+  onMarksChanged: (cb) => listen('marks-changed', cb),
   onMarksRemoved: (cb) => listen('marks-removed', cb),
   onBookChanged: (cb) => listen('book-changed', cb),
   onSpend: (cb) => listen('spend', cb),

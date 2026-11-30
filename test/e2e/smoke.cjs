@@ -38,6 +38,10 @@ const shots = process.env.SHOTS || fs.mkdtempSync(path.join(os.tmpdir(), 'ck-sho
   const errors = []
   win.on('pageerror', (e) => errors.push(e.message))
   await win.setViewportSize({ width: 1440, height: 900 })
+  const waitFor = async (fn, what) => {
+    for (let i = 0; i < 100 && !(await fn()); i++) await win.waitForTimeout(100)
+    assert.ok(await fn(), what)
+  }
 
   await win.waitForSelector('.ck-editor-notes')
   await win.screenshot({ path: path.join(shots, '1-notes.png') })
@@ -179,11 +183,35 @@ const shots = process.env.SHOTS || fs.mkdtempSync(path.join(os.tmpdir(), 'ck-sho
   await win.waitForSelector('.chat-entry.claude .ck-link', { timeout: 10000 })
   await win.screenshot({ path: path.join(shots, '7-chat-suggestion.png') })
   assert.ok(!fs.readFileSync(notesFile, 'utf8').includes('gull'), 'a suggestion is not in the file')
+  // Claude changes its own waiting suggestion in place.
+  const chatReplies = await win.locator('.chat-entry.claude').count()
+  await win.fill('.chat-compose textarea', 'Can you change your suggestion to something quieter?')
+  await win.keyboard.press('Enter')
+  await win.waitForSelector('.ck-editor-notes .ck-suggestion:has-text("and stays there")', { timeout: 10000 })
+  await waitFor(async () => (await win.locator('.chat-entry.claude').count()) > chatReplies, 'the revise reply')
+  assert.equal(await win.locator('.ck-editor-notes .ck-suggestion').count(), 1, 'one suggestion, revised where it was')
+  assert.ok(!fs.readFileSync(notesFile, 'utf8').includes('gull'), 'a revised suggestion is still not in the file')
   await win.locator('.ck-editor-notes .ck-suggestion').hover()
   await win.waitForSelector('.ck-hover-btn.accept')
   await win.locator('.ck-hover-btn.accept').click()
   await win.waitForTimeout(800)
-  assert.match(fs.readFileSync(notesFile, 'utf8'), /- He turns\.\n- A gull lands on the rail/)
+  assert.match(fs.readFileSync(notesFile, 'utf8'), /- He turns\.\n- A gull lands on the rail and stays there\./)
+  // Claude writes straight into the open notes: in the file at once, shaded unreviewed like a draft.
+  await win.locator('.ck-editor-notes .cm-line', { hasText: 'At the shed he has the key out' }).click()
+  await win.fill('.chat-compose textarea', 'Add a beat after this one, straight in.')
+  await win.keyboard.press('Enter')
+  await waitFor(() => fs.readFileSync(notesFile, 'utf8').includes('- The rope is still wet from the crossing.'), 'the written beat is in the file')
+  assert.match(fs.readFileSync(notesFile, 'utf8'), /before they reach the door\.\n- The rope is still wet from the crossing\.\n/)
+  const written = win.locator('.ck-editor-notes .ck-unreviewed', { hasText: 'still wet from the crossing' })
+  await written.waitFor({ timeout: 10000 })
+  await win.screenshot({ path: path.join(shots, '7b-written-in.png') })
+  await written.hover()
+  await win.waitForSelector('.ck-hover-btn.accept')
+  const writtenOrder = await win.locator('.ck-hover .ck-hover-btn').evaluateAll((els) => els.map((e) => [...e.classList].find((c) => c !== 'ck-hover-btn')))
+  assert.deepEqual(writtenOrder, ['accept', 'chat'], `unreviewed hover buttons in notes: ${writtenOrder}`)
+  await win.locator('.ck-hover-btn.accept').click()
+  await waitFor(async () => (await win.locator('.ck-editor-notes .ck-unreviewed', { hasText: 'still wet' }).count()) === 0, 'accepting the written beat unshades it')
+  assert.match(fs.readFileSync(notesFile, 'utf8'), /- The rope is still wet from the crossing\.\n/)
 
   // The bible and timeline fill in from the text.
   await win.click('.rail-row:has-text("Story bible")')
@@ -269,10 +297,6 @@ const shots = process.env.SHOTS || fs.mkdtempSync(path.join(os.tmpdir(), 'ck-sho
   await win.click('button:has-text("Draft it")')
   await win.waitForFunction(() => document.querySelector('.pane-prose .cm-content')?.textContent.includes('Inside'))
   await win.click('.rail-row:has-text("Timeline")')
-  const waitFor = async (fn, what) => {
-    for (let i = 0; i < 100 && !fn(); i++) await win.waitForTimeout(100)
-    assert.ok(fn(), what)
-  }
   const shedHas = (s) => fs.existsSync(shedFile) && fs.readFileSync(shedFile, 'utf8').includes(s)
   await waitFor(() => shedHas('whose leaving he means'), `the draft finished in the file after leaving the scene: ${fs.existsSync(shedFile) ? JSON.stringify(fs.readFileSync(shedFile, 'utf8')) : 'no file'}`)
   await win.waitForTimeout(400)

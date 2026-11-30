@@ -7,7 +7,7 @@
 
 import type { BetaContentBlockParam, BetaMessageParam, BetaToolUnion } from '@anthropic-ai/sdk/resources/beta/messages/messages'
 import { z } from 'zod'
-import { makeAnchor, paragraphs } from '@shared/anchors'
+import { makeAnchor, paragraphs, resolveAnchor } from '@shared/anchors'
 import { CYBERKITTY_BRIEFING } from '@shared/briefing'
 import { linkFor } from '@shared/links'
 import type { BibleType, ChatEntry, DocRef, MarkRecord, PageName, PassageRef, Place, SceneFile, WebSource } from '@shared/types'
@@ -18,7 +18,8 @@ import { reviewStateText } from './context'
 import { closeBatch, eventsSince, lastSeq, logEvent, renderBatches } from './eventlog'
 import { bookContextFor, COLD_MS } from './snapshot'
 import { loadSettings } from './settings'
-import { addMarks, newId, requireBook, send } from './state'
+import { addMarks, flushUi, newId, requireBook, send } from './state'
+import { checkPlanning, findSuggestion, reviseSuggestion, withdrawSuggestion, writeInDoc } from './pagewrite'
 import { isNoteId } from './project'
 import { chatStore } from './stores'
 import { locate, suggest } from './suggest'
@@ -38,8 +39,9 @@ What you have:
 - Your tools act on the page as described in the guide above. Quote text exactly as it appears when a tool needs a quote; tool results hand back ck: links to what you made, which you can put in your reply.
 
 How the division of work is set up:
-- Planning text (direction pages, the outline, chapter intents, scene notes, the style page, bible.md, the author's notes) can take your own words directly, through suggest_edit and suggest_insert. start_note starts a new note in the Notes section, for something the author asks to keep. create_chapter and create_scene make new chapters and scenes, with planning text of yours in them if you give it.
-- Everything you put on a page reaches the author as a proposal, because of how it is shown: dashed or shaded, with Accept and Reject beside it. The mark carries the tentativeness, so the words can be the line you think the page should have, stated as plainly as the author's own lines around it. If you are unsure, or it was your idea and not theirs, that belongs in the suggestion's note or in your reply; inside the text it would stay in their file after they accept.
+- Planning text (direction pages, the outline, chapter intents, scene notes, the style page, bible.md, the author's notes) can take your own words directly. There are two ways in. write_in_doc puts them in the file at once, shaded unreviewed, the way a draft arrives; suggest_edit and suggest_insert hold them beside the text, dashed, and the file changes only when the author accepts. Either way, a change to the author's own words reaches them as a suggestion: write_in_doc turns one into a suggestion by itself. start_note starts a new note in the Notes section, for something the author asks to keep. create_chapter and create_scene make new chapters and scenes, with planning text of yours in them if you give it.
+- A suggestion of yours that is still waiting is not in the file, so a quote of its words finds nothing there; revise_suggestion and withdraw_suggestion reach it instead, and the author sees it change or go where it sits.
+- Everything you put on a page reaches the author as a proposal, because of how it is shown: dashed or shaded, with Accept beside it (and Reject, on a suggestion). The mark carries the tentativeness, so the words can be the line you think the page should have, stated as plainly as the author's own lines around it. If you are unsure, or it was your idea and not theirs, that belongs in the suggestion's note or in your reply; inside the text it would stay in their file after they accept.
 - Prose for the book goes through the writer, which carries the author's style page and their past corrections. You give it a brief with rewrite_prose or draft_prose: what the passage must do, the beats, the facts that matter, pinned lines, what to avoid. The one other way prose reaches the page is the author's own: prose they pasted into the chat can go into a new scene word for word with create_scene's prose_from_chat.
 - Your notebook (notebook.md) is yours: write_notebook writes there directly, and every Claude working on this book reads it. The guide says how it works.
 - Web search and web fetch, when you have them, run inside your reply; the author sees each search as a line in the chat and the pages you used listed under your reply.
@@ -108,6 +110,57 @@ export const TOOLS: BetaToolUnion[] = [
       type: 'object',
       properties: { doc: docSchema, after_quote: { type: 'string' }, text: { type: 'string' }, note: { type: 'string' } },
       required: ['doc', 'after_quote', 'text', 'note']
+    }
+  },
+  {
+    name: 'write_in_doc',
+    description:
+      'Write your own words straight into planning text: scene notes, a chapter intent, a book page or a note. The edits go in order, as one write. add puts new lines after the paragraph that holds after_quote (right after that line, when both it and the new line are list items), or at the end when after_quote is empty. rewrite replaces an exact quote with text; remove takes an exact quote out. What you add is in the file at once, shaded unreviewed, the way a draft arrives: the author keeps it with Accept, or edits or deletes it like any text. Rewriting or removing words that are all your own unreviewed ones also happens at once, and their shade follows them. A rewrite or removal that touches any of the author’s words (anything not shaded as yours) goes in as a suggestion over those words instead, and the result says so. Not for prose (rewrite_prose, draft_prose) or your notebook (write_notebook).',
+    input_schema: {
+      type: 'object',
+      properties: {
+        doc: docSchema,
+        edits: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              op: { type: 'string', enum: ['add', 'rewrite', 'remove'] },
+              after_quote: { type: 'string', description: 'For add: words of the paragraph or line to add after, quoted exactly. Empty for the end.' },
+              quote: { type: 'string', description: 'For rewrite and remove: the words to change, quoted exactly as they read now.' },
+              text: { type: 'string', description: 'For add and rewrite: the new words, as Markdown.' }
+            },
+            required: ['op']
+          }
+        }
+      },
+      required: ['doc', 'edits']
+    }
+  },
+  {
+    name: 'revise_suggestion',
+    description:
+      'Change a suggestion of yours that is still waiting for the author (a review state line “Suggested …, waiting for the author”). Its words are not in the file, so the other tools cannot find them; name it here by quoting some of its proposed words (or, failing that, the words it would replace). It keeps its place, and the author sees the new words where the old ones were. In planning text give the new words as replacement. In prose give a brief instead, and the writer rewrites the suggestion’s words in the author’s style.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        doc: docSchema,
+        suggestion: { type: 'string', description: 'Some of the suggestion’s proposed words, as they read in the review state.' },
+        replacement: { type: 'string', description: 'Planning text: the suggestion’s new words.' },
+        brief: { type: 'string', description: 'Prose: what the writer should change in the suggestion, as notes.' },
+        note: { type: 'string', description: 'Why, in a few words. Shown on hover in place of the old note.' }
+      },
+      required: ['doc', 'suggestion']
+    }
+  },
+  {
+    name: 'withdraw_suggestion',
+    description:
+      'Take back a suggestion of yours that is still waiting for the author: it disappears from the page and the file stays as it is. Name it by quoting some of its proposed words (or, failing that, the words it would replace). The history records that you withdrew it, not that the author turned it down.',
+    input_schema: {
+      type: 'object',
+      properties: { doc: docSchema, suggestion: { type: 'string' }, why: { type: 'string', description: 'A few words for the history.' } },
+      required: ['doc', 'suggestion']
     }
   },
   {
@@ -276,6 +329,52 @@ export async function runTool(name: string, raw: unknown, chatId: string, signal
       const replacement = insert ? (p.text ?? '') : (p.replacement ?? '')
       const rec = await suggest({ ref, quote, replacement, insert: insert ? 'after' : undefined, note: p.note, source: 'chat', chatId })
       return { text: `Suggested. Link: ${linkFor(ref, rec.anchor.quote.slice(0, 60))}`, activity: `suggested ${insert ? 'an addition' : 'an edit'} in ${await label(ref)}` }
+    }
+    case 'write_in_doc': {
+      const edit = z.discriminatedUnion('op', [
+        z.object({ op: z.literal('add'), after_quote: z.string().default(''), text: z.string() }),
+        z.object({ op: z.literal('rewrite'), quote: z.string(), text: z.string() }),
+        z.object({ op: z.literal('remove'), quote: z.string() })
+      ])
+      const p = z.object({ doc: zDoc, edits: z.array(edit).min(1) }).parse(input)
+      const ref = toRef(p.doc)
+      checkPlanning(ref)
+      const where = await label(ref)
+      const out = await writeInDoc(ref, p.edits, { chatId, label: where })
+      const activity = [out.written ? `wrote in ${where}` : '', out.suggested ? `suggested ${out.suggested === 1 ? 'a change' : `${out.suggested} changes`} to your words in ${where}` : ''].filter(Boolean).join('; ')
+      return { text: `${out.report.join('\n')}\nLink: ${linkFor(ref)}`, activity: activity || undefined, logged: true }
+    }
+    case 'revise_suggestion': {
+      const p = z.object({ doc: zDoc, suggestion: z.string(), replacement: z.string().optional(), brief: z.string().optional(), note: z.string().optional() }).parse(input)
+      const ref = toRef(p.doc)
+      await flushUi()
+      const doc = await requireBook().readDoc(ref)
+      const rec = findSuggestion(doc.marks, p.suggestion)
+      let replacement: string
+      if (ref.kind === 'scene' && ref.file === 'prose') {
+        if (!p.brief?.trim()) throw new Error('A suggestion in prose is revised by the writer: give a brief saying what should change.')
+        const text = doc.text ?? ''
+        const at = resolveAnchor(text, rec.anchor) ?? { from: rec.anchor.offset, to: rec.anchor.offset }
+        // The passage as it would read with the suggestion taken, so the writer rewrites it in place.
+        const context =
+          rec.insert === 'after'
+            ? `${text.slice(Math.max(0, at.to - 1500), at.to)}\n\n${rec.replacement}${text.slice(at.to, at.to + 1500)}`
+            : `${text.slice(Math.max(0, at.from - 1500), at.from)}${rec.replacement}${text.slice(at.to, at.to + 1500)}`
+        replacement = await rewrite({ ref, quote: rec.replacement ?? '', context, instruction: 'Follow the brief.', brief: p.brief }, 'writer')
+      } else {
+        if (p.replacement === undefined) throw new Error('Give the suggestion’s new words as replacement.')
+        replacement = p.replacement
+      }
+      const where = await label(ref)
+      const next = await reviseSuggestion(ref, rec, replacement, where, p.note, chatId)
+      return { text: `Revised. It waits for the author where it was. Link: ${linkFor(ref, next.anchor.quote.slice(0, 60))}`, activity: `revised its suggestion in ${where}`, logged: true }
+    }
+    case 'withdraw_suggestion': {
+      const p = z.object({ doc: zDoc, suggestion: z.string(), why: z.string().optional() }).parse(input)
+      const ref = toRef(p.doc)
+      const where = await label(ref)
+      const rec = await withdrawSuggestion(ref, p.suggestion, where, p.why)
+      return { text: `Withdrawn: “${(rec.replacement ?? '').slice(0, 80)}” is no longer on the page, and the file is as it was.`, activity: `withdrew its suggestion in ${where}`, logged: true }
     }
     case 'rewrite_prose': {
       const p = z.object({ scene_id: z.string(), quote: z.string(), brief: z.string() }).parse(input)
