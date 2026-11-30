@@ -4,7 +4,7 @@
 // small Claude tools (alternatives, humanize, comment) in place.
 
 import { useEffect, useRef, useState } from 'react'
-import { EditorSelection, type Extension } from '@codemirror/state'
+import { ChangeSet, EditorSelection, type ChangeSpec, type Extension } from '@codemirror/state'
 import { EditorView, type ViewUpdate } from '@codemirror/view'
 import { healMarks, makeAnchor, paragraphs } from '@shared/anchors'
 import { docKey, type DocRef, type HumanizeTool, type MarkRecord, type Place } from '@shared/types'
@@ -59,6 +59,16 @@ interface AltState {
   suggestionId?: string
   /** On updated text: the version the author had accepted, offered first. */
   accepted?: { from: number; to: number; text: string }
+}
+
+/** The one change that turns a into b: the stretch between what they share at the start and at the end. */
+function oneChange(a: string, b: string): { from: number; to: number; insert: string } {
+  const max = Math.min(a.length, b.length)
+  let s = 0
+  while (s < max && a.charCodeAt(s) === b.charCodeAt(s)) s++
+  let e = 0
+  while (e < max - s && a.charCodeAt(a.length - 1 - e) === b.charCodeAt(b.length - 1 - e)) e++
+  return { from: s, to: a.length - e, insert: b.slice(s, b.length - e) }
 }
 
 export function DocEditor(props: Props): React.JSX.Element {
@@ -257,13 +267,39 @@ export function DocEditor(props: Props): React.JSX.Element {
     })
 
     const offFile = ck.onFileChanged((e) => {
-      if (e.key !== key || !view || e.text === null || e.text === view.state.doc.toString()) return
-      const records = exportMarks(view.state)
-      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: e.text }, annotations: machineEdit.of('external') })
-      const healed = healMarks(e.text, records)
+      if (e.key !== key || !view || e.text === null) return
+      const cur = view.state.doc.toString()
+      if (e.text === cur && !e.marks) return
+      // Only the stretch that differs changes, so the cursor and the rest of the page stay put.
+      let changes: ChangeSpec = oneChange(cur, e.text)
+      if (e.base !== undefined && e.base !== cur) {
+        // The author typed after the app read the page: carry the app's change over their typing when the two are apart.
+        const typed = oneChange(e.base, cur)
+        const made = oneChange(e.base, e.text)
+        if (typed.to < made.from || made.to < typed.from) changes = ChangeSet.of([made], e.base.length).map(ChangeSet.of([typed], e.base.length))
+      }
+      const records = e.marks ?? exportMarks(view.state)
+      view.dispatch({ changes, annotations: machineEdit.of('external') })
+      const text = view.state.doc.toString()
+      const healed = healMarks(text, records)
       view.dispatch({ effects: setMarks.of(healed.marks.map((record) => ({ record, range: healed.ranges.get(record.id)! }))), annotations: machineEdit.of('external') })
       exists = true
+      if (e.marks) {
+        // Claude's write set the page's marks: they reach the sidecar at once, as new marks do.
+        clearTimeout(timers.marks)
+        delete timers.marks
+        void saveMarks()
+      }
       propsRef.current.onExternal?.()
+    })
+    const offChanged = ck.onMarksChanged((e) => {
+      if (e.key !== key || !view) return
+      const healed = healMarks(view.state.doc.toString(), e.add)
+      const add = healed.marks.map((record) => ({ record, from: healed.ranges.get(record.id)!.from, to: healed.ranges.get(record.id)!.to }))
+      view.dispatch({ effects: [...e.remove.map((id) => removeMark.of(id)), ...(add.length ? [addMarks.of(add)] : [])] })
+      clearTimeout(timers.marks)
+      delete timers.marks
+      void saveMarks()
     })
     const offAdded = ck.onMarksAdded((e) => {
       if (e.key !== key || !view) return
@@ -285,6 +321,7 @@ export function DocEditor(props: Props): React.JSX.Element {
       live = false
       offFile()
       offAdded()
+      offChanged()
       offRemoved()
       // Seen: the shades that only said "new" go, saved with the rest below.
       const seen = propsRef.current.clearOnLeave

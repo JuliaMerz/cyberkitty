@@ -495,6 +495,17 @@ export interface RestorePoint {
 export interface FileChangedEvent {
   key: string
   text: string | null
+  /** The text the change was made from, when the app made it: typing since then is kept. */
+  base?: string
+  /** The document's whole set of marks after the change, when the app set them. */
+  marks?: MarkRecord[]
+}
+
+/** Claude changed marks on an open document: a suggestion withdrawn or revised. */
+export interface MarksChangedEvent {
+  key: string
+  remove: string[]
+  add: MarkRecord[]
 }
 
 export interface MarksAddedEvent {
@@ -626,6 +637,7 @@ export interface CkApi {
   onDraftDone(cb: (jobId: string, result: DraftResult) => void): () => void
   onFileChanged(cb: (e: FileChangedEvent) => void): () => void
   onMarksAdded(cb: (e: MarksAddedEvent) => void): () => void
+  onMarksChanged(cb: (e: MarksChangedEvent) => void): () => void
   onMarksRemoved(cb: (e: MarksRemovedEvent) => void): () => void
   onBookChanged(cb: (tree: BookTree) => void): () => void
   onSpend(cb: (s: SpendSummary) => void): () => void

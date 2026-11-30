@@ -96,6 +96,9 @@ export const fake = {
       const out = typeof toolResult.content === 'string' ? toolResult.content : JSON.stringify(toolResult.content)
       const link = /Link: (ck:\S+)/.exec(out)?.[1]
       if (link?.startsWith('ck:page/notebook.md')) reply = `I put that in [my notebook](${link}).`
+      else if (out.startsWith('Added')) reply = `I added [a beat](${link}) to your notes.`
+      else if (out.startsWith('Revised')) reply = `I changed [my suggestion](${link}).`
+      else if (out.startsWith('Withdrawn')) reply = 'I took my suggestion back.'
       else reply = link ? `I suggested [a new beat](${link}) in your notes.` : `That did not work: ${out}`
     } else {
       const text = blocks.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('\n')
@@ -103,6 +106,24 @@ export const fake = {
       const file = /file="(notes|prose)"/.exec(text)?.[1]
       const paragraph = /<paragraph>([\s\S]*?)<\/paragraph>/.exec(text)?.[1]?.trim()
       const message = /<message>([\s\S]*?)<\/message>/.exec(text)?.[1] ?? text
+      const use = (name: string, input: Record<string, unknown>): AgentTurnResult => ({
+        content: [
+          { type: 'text', text: 'On it.', citations: null },
+          { type: 'tool_use', id: `toolu_fake_${Date.now()}`, name, input, caller: { type: 'direct' } }
+        ] as AgentTurnResult['content'],
+        stopReason: 'tool_use',
+        model: 'fake-planner',
+        costUsd: 0
+      })
+      if (scene && file === 'notes' && /change your suggestion/i.test(message)) {
+        return use('revise_suggestion', { doc: { scene_id: scene, file: 'notes' }, suggestion: 'A gull lands on the rail', replacement: '- A gull lands on the rail and stays there.', note: 'quieter' })
+      }
+      if (scene && file === 'notes' && /withdraw/i.test(message)) {
+        return use('withdraw_suggestion', { doc: { scene_id: scene, file: 'notes' }, suggestion: 'A gull lands', why: 'the author asked' })
+      }
+      if (scene && file === 'notes' && paragraph && /straight in/i.test(message)) {
+        return use('write_in_doc', { doc: { scene_id: scene, file: 'notes' }, edits: [{ op: 'add', after_quote: paragraph, text: '- The rope is still wet from the crossing.' }] })
+      }
       if (scene && file === 'notes' && paragraph && /suggest/i.test(message)) {
         return {
           content: [
