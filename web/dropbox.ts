@@ -88,6 +88,8 @@ export async function finishConnect(): Promise<boolean> {
   await writeJson(TOKEN_FILE, { access: j.access_token, refresh: j.refresh_token, expires: Date.now() + (j.expires_in - 60) * 1000 } satisfies Tokens)
   localStorage.removeItem('ck-dbx-verifier')
   await flushFs()
+  // Dropbox makes the app's folder only once something is in it, so the computer can see it at once.
+  await upload('/About this folder.txt', new TextEncoder().encode('CyberKitty keeps books here. Put a book folder (the one with book.md) in this folder, and it syncs with the iPad.\n'), null).catch(() => undefined)
   return true
 }
 
