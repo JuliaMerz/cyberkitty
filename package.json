@@ -16,7 +16,8 @@
     "dist": "electron-vite build && electron-builder --publish never",
     "e2e": "node test/e2e/smoke.cjs && node test/e2e/hover.cjs",
     "e2e:hover": "node test/e2e/hover.cjs",
-    "postinstall": "node scripts/ensure-electron.cjs"
+    "postinstall": "node scripts/ensure-electron.cjs",
+    "build:web": "vite build --config web/vite.config.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.14.0",
@@ -41,9 +42,12 @@
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
+    "buffer": "^6.0.3",
     "electron": "^45.5.0",
     "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
+    "fflate": "^0.8.2",
+    "path-browserify": "^1.0.1",
     "typescript": "^7.0.2",
     "vite": "^8.3.8",
     "vitest": "^5.1.2"

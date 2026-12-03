@@ -48,7 +48,7 @@ export function setSpendListener(fn: (s: SpendSummary) => void): void {
 async function client(): Promise<Anthropic> {
   const apiKey = await getApiKey()
   if (!apiKey) throw new NoKeyError()
-  return new Anthropic({ apiKey })
+  return new Anthropic({ apiKey, dangerouslyAllowBrowser: true })
 }
 
 async function record(model: string, usage: Parameters<typeof costUsd>[1]): Promise<number> {
@@ -66,7 +66,7 @@ async function record(model: string, usage: Parameters<typeof costUsd>[1]): Prom
 export async function checkKey(apiKey: string): Promise<{ ok: true } | { ok: false; bad: boolean; message: string }> {
   if (FAKE()) return { ok: true }
   try {
-    await new Anthropic({ apiKey, maxRetries: 1, timeout: 15_000 }).models.list({ limit: 1 })
+    await new Anthropic({ apiKey, maxRetries: 1, timeout: 15_000, dangerouslyAllowBrowser: true }).models.list({ limit: 1 })
     return { ok: true }
   } catch (err) {
     if (err instanceof Anthropic.AuthenticationError || err instanceof Anthropic.PermissionDeniedError)
