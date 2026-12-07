@@ -24,6 +24,7 @@ const css = `
 .ckw-menu hr{border:0;border-top:1px solid #eee;margin:4px 0}
 .ckw-fab{position:fixed;left:10px;bottom:10px;z-index:99999;display:flex;gap:6px;align-items:center;font-family:Inter,system-ui,sans-serif}
 .ckw-fab button{font:inherit;font-size:13px;border:1px solid #d6d6dc;background:rgba(255,255,255,.95);border-radius:999px;padding:6px 12px;color:#333;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.08)}
+@media (max-width:1200px){.ckw-fab{left:132px}}
 .ckw-toast{position:fixed;left:50%;bottom:56px;transform:translateX(-50%);background:#2b2b33;color:#fff;border-radius:10px;padding:10px 14px;font:14px Inter,system-ui,sans-serif;z-index:100002;max-width:calc(100vw - 32px)}
 `
 let styled = false

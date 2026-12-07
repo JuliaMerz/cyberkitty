@@ -1790,3 +1790,81 @@ textarea.field {
 .rail-sample .rail-status {
   color: var(--muted);
 }
+
+/* Narrow windows (a small iPad, a half-width window): the rail becomes a drawer
+   from the left, and below 900px the chat floats over the page from the right. */
+.drawer-veil,
+.drawer-buttons {
+  display: none;
+}
+@media (max-width: 1200px) {
+  .app,
+  .app.with-chat {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .app.with-chat {
+    grid-template-columns: minmax(0, 1fr) minmax(280px, 340px);
+  }
+  .app > .rail {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: min(300px, 85vw);
+    z-index: 60;
+    transform: translateX(-102%);
+    transition: transform 0.18s ease;
+    padding-bottom: 60px;
+    box-shadow: 0 0 40px rgba(0, 0, 0, 0.18);
+  }
+  .app.rail-open > .rail {
+    transform: none;
+  }
+  .app.rail-open > .drawer-veil {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 59;
+    background: rgba(20, 20, 24, 0.25);
+  }
+  .drawer-buttons {
+    display: flex;
+    gap: 6px;
+    position: fixed;
+    left: 10px;
+    bottom: 10px;
+    z-index: 61;
+  }
+  .drawer-button {
+    font: inherit;
+    font-size: 13px;
+    border: 1px solid var(--line-2);
+    background: rgba(255, 255, 255, 0.95);
+    border-radius: 999px;
+    padding: 6px 14px;
+    color: var(--ink-2);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+  }
+  /* Room under the key for the drawer buttons (and the web build's menu). */
+  .keybar {
+    padding-bottom: 52px;
+  }
+  .drawer-button[aria-pressed='true'] {
+    background: var(--ink, #222);
+    color: #fff;
+  }
+}
+@media (max-width: 900px) {
+  .app.with-chat {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .app.with-chat > .chat {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    right: 0;
+    width: min(380px, 92vw);
+    z-index: 57;
+    box-shadow: 0 0 40px rgba(0, 0, 0, 0.18);
+  }
+}
