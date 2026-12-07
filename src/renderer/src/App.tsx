@@ -107,7 +107,10 @@ export function App(): React.JSX.Element {
   const [reveal, setReveal] = useState<{ quote: string; file: 'prose' | 'notes'; n: number } | null>(null)
   const [place, setPlace] = useState<Place>({ label: 'nowhere yet', page: 'none' })
   const [passages, setPassages] = useState<PassageRef[]>([])
-  const [chatOpen, setChatOpen] = useState<boolean>(() => load('chatOpen', true))
+  // A narrow window starts with the chat closed, since there it covers the page.
+  const [chatOpen, setChatOpen] = useState<boolean>(() => load('chatOpen', true) && !window.matchMedia?.('(max-width: 900px)').matches)
+  // On a narrow window (a small iPad) the rail is a drawer, out of the way until asked for.
+  const [railOpen, setRailOpen] = useState(false)
   const [chatFocus, setChatFocus] = useState(0)
   const [ban, setBan] = useState<string[]>([])
   const [job, setJob] = useState<JobStatus | null>(null)
@@ -398,7 +401,26 @@ export function App(): React.JSX.Element {
 
   return (
     <AppCtx.Provider value={api}>
-      <div className={`app${chatOpen ? ' with-chat' : ''}`}>
+      <div className={`app${chatOpen ? ' with-chat' : ''}${railOpen ? ' rail-open' : ''}`}>
+        <div className="drawer-veil" onClick={() => setRailOpen(false)} />
+        <div className="drawer-buttons">
+          <button type="button" className="drawer-button" onClick={() => setRailOpen((o) => !o)} aria-expanded={railOpen}>
+            Book
+          </button>
+          <button
+            type="button"
+            className="drawer-button"
+            aria-pressed={chatOpen}
+            onClick={() =>
+              setChatOpen((o) => {
+                store('chatOpen', !o)
+                return !o
+              })
+            }
+          >
+            Chat
+          </button>
+        </div>
         <Rail
           tree={tree}
           route={route}
@@ -408,6 +430,7 @@ export function App(): React.JSX.Element {
           onOpen={(r) => {
             setReveal(null)
             setRoute(r)
+            setRailOpen(false)
           }}
           onNewChapter={(title, partId) => void newChapter(title, partId)}
           onNewPart={(title) => void newPart(title)}
