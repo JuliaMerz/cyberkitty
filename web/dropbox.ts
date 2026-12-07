@@ -188,6 +188,24 @@ async function pool<T>(items: T[], n: number, fn: (t: T) => Promise<void>): Prom
   )
 }
 
+/**
+ * Start a book's copy on this device over from Dropbox. Edits made here are
+ * sent up first, so nothing is lost; then the copy and what sync remembers
+ * about it are dropped and everything is downloaded again. History stays.
+ */
+export async function redownload(name: string): Promise<SyncResult> {
+  await syncBook(name)
+  const root = `/books/${name}`
+  const clear = async (dir: string, keep: (name: string) => boolean): Promise<void> => {
+    if (!existsSync(dir)) return
+    for (const n of (await fs.readdir(dir)) as string[]) if (!keep(n)) await fs.rm(`${dir}/${n}`, { recursive: true, force: true })
+  }
+  await clear(root, (n) => n.toLowerCase() === '.cyberkitty')
+  await clear(`${root}/.cyberkitty`, (n) => n.toLowerCase() === 'history.git')
+  await fs.rm(stateFile(name), { force: true })
+  return syncBook(name)
+}
+
 let running: Promise<SyncResult> | null = null
 export type SyncResult = { down: number; up: number; conflicts: string[] }
 

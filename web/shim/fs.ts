@@ -4,7 +4,49 @@
 
 type Node = { type: 'file'; data: Uint8Array; mtime: number } | { type: 'dir'; mtime: number }
 
-const nodes = new Map<string, Node>()
+/**
+ * Paths are case-insensitive and case-preserving, as on the iPad, Windows and
+ * macOS: a book copied from Windows may say Manuscript where the app says
+ * manuscript, and Dropbox reports folder names in whichever case it likes.
+ * Keys are the lower-cased path; each entry keeps its spelling, taken from its
+ * parent's spelling plus its own name.
+ */
+class CaseMap {
+  private m = new Map<string, { k: string; v: Node }>()
+  get(k: string): Node | undefined {
+    return this.m.get(k.toLowerCase())?.v
+  }
+  has(k: string): boolean {
+    return this.m.has(k.toLowerCase())
+  }
+  /** The path as spelled when it was made. */
+  spelling(k: string): string | undefined {
+    return this.m.get(k.toLowerCase())?.k
+  }
+  set(k: string, v: Node): void {
+    const l = k.toLowerCase()
+    const cur = this.m.get(l)
+    if (cur) {
+      cur.v = v
+      return
+    }
+    const i = k.lastIndexOf('/')
+    const up = i <= 0 ? '/' : k.slice(0, i)
+    const upSpelt = k === '/' ? '' : this.spelling(up)
+    const spelt = upSpelt === undefined ? k : `${upSpelt === '/' ? '' : upSpelt}/${k.slice(i + 1)}`
+    this.m.set(l, { k: k === '/' ? '/' : spelt, v })
+  }
+  delete(k: string): void {
+    this.m.delete(k.toLowerCase())
+  }
+  keys(): string[] {
+    return [...this.m.values()].map((e) => e.k)
+  }
+  entries(): [string, Node][] {
+    return [...this.m.values()].map((e) => [e.k, e.v])
+  }
+}
+const nodes = new CaseMap()
 nodes.set('/', { type: 'dir', mtime: Date.now() })
 
 const enc = new TextEncoder()
@@ -36,17 +78,34 @@ function openDb(): Promise<IDBDatabase> {
 
 export async function loadFs(): Promise<void> {
   db = await openDb()
+  const old: string[] = []
   await new Promise<void>((resolve, reject) => {
     const tx = db!.transaction('nodes', 'readonly')
     const req = tx.objectStore('nodes').openCursor()
     req.onsuccess = () => {
       const c = req.result
       if (!c) return resolve()
-      nodes.set(c.key as string, c.value as Node)
+      const v = c.value as Node & { p?: string }
+      const spelt = v.p ?? (c.key as string)
+      if (!v.p) old.push(c.key as string)
+      const prev = nodes.get(spelt)
+      // Two spellings of one path (from before paths ignored case): the newer file wins.
+      if (!prev || prev.type === 'dir' || v.type === 'file' && v.mtime >= prev.mtime) nodes.set(spelt, { ...v, p: undefined } as Node)
       c.continue()
     }
     req.onerror = () => reject(req.error)
   })
+  // Records from before: rewrite them under the lower-case key.
+  if (old.length) {
+    await new Promise<void>((resolve) => {
+      const tx = db!.transaction('nodes', 'readwrite')
+      const store = tx.objectStore('nodes')
+      for (const k of old) store.delete(k)
+      for (const [k, n] of nodes.entries()) store.put({ ...n, p: k }, k.toLowerCase())
+      tx.oncomplete = () => resolve()
+      tx.onerror = () => resolve()
+    })
+  }
   try {
     await navigator.storage?.persist?.()
   } catch {
@@ -55,7 +114,8 @@ export async function loadFs(): Promise<void> {
 }
 
 function persist(p: string): void {
-  pending.set(p, nodes.get(p) ?? null)
+  const n = nodes.get(p)
+  pending.set(p.toLowerCase(), n ? ({ ...n, p: nodes.spelling(p) } as Node) : null)
   if (!flushTimer) flushTimer = setTimeout(() => void flushFs(), 30)
 }
 
@@ -100,10 +160,11 @@ function err(code: string, p: string, syscall = 'op'): Error {
   return e
 }
 function children(dir: string): string[] {
-  const pre = dir === '/' ? '/' : dir + '/'
+  const pre = (dir === '/' ? '/' : dir + '/').toLowerCase()
   const out: string[] = []
   for (const k of nodes.keys()) {
-    if (k !== dir && k.startsWith(pre) && !k.slice(pre.length).includes('/')) out.push(k.slice(pre.length))
+    const l = k.toLowerCase()
+    if (l !== dir.toLowerCase() && l.startsWith(pre) && !k.slice(pre.length).includes('/')) out.push(k.slice(pre.length))
   }
   return out.sort()
 }
@@ -278,6 +339,19 @@ function renameSync(from: string, to: string): void {
   if (!n) throw err('ENOENT', from, 'rename')
   if (!nodes.has(parent(to))) throw err('ENOENT', to, 'rename')
   if (from === to) return
+  if (from.toLowerCase() === to.toLowerCase()) {
+    // Only the case changes: re-spell the entry and everything under it.
+    const moved = nodes.entries().filter(([k]) => k.toLowerCase() === from.toLowerCase() || k.toLowerCase().startsWith(from.toLowerCase() + '/'))
+    moved.sort((a, b) => a[0].length - b[0].length)
+    for (const [k] of moved) nodes.delete(k)
+    for (const [k, v] of moved) {
+      nodes.set(to + k.slice(from.length), v)
+      persist(to + k.slice(from.length))
+    }
+    emit(n.type === 'file' ? 'unlink' : 'unlinkDir', from)
+    emit(n.type === 'file' ? 'add' : 'addDir', to)
+    return
+  }
   if (n.type === 'file') {
     const existed = nodes.has(to)
     nodes.set(to, n)
@@ -290,19 +364,22 @@ function renameSync(from: string, to: string): void {
   }
   const target = nodes.get(to)
   if (target && (target.type !== 'dir' || children(to).length)) throw err('ENOTEMPTY', to, 'rename')
-  const moved = [...nodes.keys()].filter((k) => k === from || k.startsWith(from + '/')).sort()
+  const fl = from.toLowerCase()
+  const moved = nodes.keys().filter((k) => k.toLowerCase() === fl || k.toLowerCase().startsWith(fl + '/')).sort((a, b) => a.length - b.length)
   for (const k of moved) {
     const nk = to + k.slice(from.length)
     nodes.set(nk, nodes.get(k)!)
     persist(nk)
   }
   for (const k of moved.reverse()) {
-    nodes.delete(k)
-    persist(k)
+    if (!k.toLowerCase().startsWith(to.toLowerCase() + '/') && k.toLowerCase() !== to.toLowerCase()) {
+      nodes.delete(k)
+      persist(k)
+    }
   }
   emit('unlinkDir', from)
   emit('addDir', to)
-  for (const k of [...nodes.keys()]) if (k.startsWith(to + '/') && nodes.get(k)!.type === 'file') emit('add', k)
+  for (const k of nodes.keys()) if (k.toLowerCase().startsWith(to.toLowerCase() + '/') && nodes.get(k)!.type === 'file') emit('add', k)
 }
 function cpSync(from: string, to: string): void {
   from = norm(from)
@@ -321,8 +398,8 @@ function cpSync(from: string, to: string): void {
 /** Every file under a folder, as paths relative to it. */
 export function walkFiles(root: string): string[] {
   root = norm(root)
-  const pre = root === '/' ? '/' : root + '/'
-  return [...nodes.entries()].filter(([k, n]) => n.type === 'file' && k.startsWith(pre)).map(([k]) => k.slice(pre.length))
+  const pre = (root === '/' ? '/' : root + '/').toLowerCase()
+  return nodes.entries().filter(([k, n]) => n.type === 'file' && k.toLowerCase().startsWith(pre)).map(([k]) => k.slice(pre.length))
 }
 export function rawRead(p: string): Uint8Array | null {
   const n = nodes.get(norm(p))
