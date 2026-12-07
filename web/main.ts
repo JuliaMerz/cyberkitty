@@ -19,14 +19,36 @@ async function seedSample(): Promise<void> {
   }
 }
 
-function localBooks(): string[] {
-  if (!existsSync(BOOKS)) return []
-  const seen = new Set<string>()
-  for (const rel of walkFiles(BOOKS)) {
-    const [name, file] = rel.split('/')
-    if (file === 'book.md') seen.add(name)
+/**
+ * Where the book is inside a synced folder: the folder itself, or a folder up to
+ * two levels down (a zip or a copy often adds one), that has a manuscript
+ * folder or a book.md, as the desktop app recognises a book. Null if none.
+ */
+function bookRoot(name: string): string | null {
+  const base = `${BOOKS}/${name}`
+  let best: string | null = null
+  for (const rel of walkFiles(base)) {
+    const parts = rel.split('/')
+    let hit = -1
+    for (let i = 0; i < parts.length && i <= 2; i++) {
+      if (parts[i].toLowerCase() === 'manuscript' && i < parts.length - 1) hit = i
+      else if (i === parts.length - 1 && parts[i].toLowerCase() === 'book.md') hit = i
+      if (hit >= 0) break
+    }
+    if (hit < 0 || parts.slice(0, hit).some((x) => x.startsWith('.') || x === '__MACOSX')) continue
+    const dir = [base, ...parts.slice(0, hit)].join('/')
+    if (!best || dir.length < best.length) best = dir
   }
-  return [...seen].sort()
+  return best
+}
+
+function localBooks(): { name: string; root: string }[] {
+  if (!existsSync(BOOKS)) return []
+  const names = new Set(walkFiles(BOOKS).map((rel) => rel.split('/')[0]))
+  return [...names]
+    .sort()
+    .map((name) => ({ name, root: bookRoot(name) }))
+    .filter((b): b is { name: string; root: string } => b.root !== null)
 }
 
 /** The folder a book is in, for sync: only books under /books sync. */
@@ -57,8 +79,8 @@ function pickBook(): Promise<string | null> {
         body.replaceChildren()
         body.append(el('h2', {}, 'Books'), el('p', {}, 'Books on this iPad. With Dropbox connected, each book syncs with the folder of the same name in Dropbox › Apps › your CyberKitty app.'))
         const locals = localBooks()
-        for (const name of locals) {
-          body.append(el('div', { class: 'ckw-row' }, el('span', { class: 'ckw-name' }, name), btn('Open', () => done(`${BOOKS}/${name}`), true)))
+        for (const b of locals) {
+          body.append(el('div', { class: 'ckw-row' }, el('span', { class: 'ckw-name' }, b.name), btn('Open', () => done(b.root), true)))
         }
         if (!locals.length) body.append(el('div', { class: 'ckw-row' }, el('span', { class: 'ckw-sub' }, 'No books here yet.')))
         body.append(el('h3', {}, 'Dropbox'))
@@ -68,7 +90,7 @@ function pickBook(): Promise<string | null> {
           const box = el('div', {}, el('div', { class: 'ckw-row' }, el('span', { class: 'ckw-sub' }, 'Looking in Dropbox…')))
           body.append(box)
           try {
-            const remote = (await dbx.remoteBooks()).filter((n) => !locals.includes(n))
+            const remote = (await dbx.remoteBooks()).filter((n) => !locals.some((b) => b.name === n))
             box.replaceChildren()
             for (const name of remote) {
               const b = btn('Download', async () => {
@@ -76,11 +98,15 @@ function pickBook(): Promise<string | null> {
                 b.textContent = 'Downloading…'
                 try {
                   await dbx.syncBook(name)
-                  if (!existsSync(`${BOOKS}/${name}/book.md`)) {
-                    toast(`“${name}” in Dropbox has no book.md, so it is not a CyberKitty book (yet).`, 6000)
+                  const root = bookRoot(name)
+                  if (!root) {
+                    const top = walkFiles(`${BOOKS}/${name}`).slice(0, 6).join(', ') || 'nothing'
+                    toast(`No book found in “${name}”: it needs a manuscript folder or book.md, at most two folders down. Found: ${top}${/\.zip$/i.test(top) ? '. Unzip it first (tap the zip in Files).' : ''}`, 12000)
+                    b.disabled = false
+                    b.textContent = 'Download'
                     return
                   }
-                  done(`${BOOKS}/${name}`)
+                  done(root)
                 } catch (err) {
                   toast(err instanceof Error ? err.message : String(err), 7000)
                   b.disabled = false
