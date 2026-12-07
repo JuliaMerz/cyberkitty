@@ -26,7 +26,9 @@ async function seedSample(): Promise<void> {
  */
 function bookRoot(name: string): string | null {
   const base = `${BOOKS}/${name}`
-  let best: string | null = null
+  // Candidates and how many files their manuscript holds: the fullest wins, so
+  // an empty book made by mistake beside the real one is passed over.
+  const found = new Map<string, number>()
   for (const rel of walkFiles(base)) {
     const parts = rel.split('/')
     let hit = -1
@@ -37,9 +39,14 @@ function bookRoot(name: string): string | null {
     }
     if (hit < 0 || parts.slice(0, hit).some((x) => x.startsWith('.') || x === '__MACOSX')) continue
     const dir = [base, ...parts.slice(0, hit)].join('/')
-    if (!best || dir.length < best.length) best = dir
+    if (!found.has(dir)) found.set(dir, 0)
   }
-  return best
+  if (!found.size) return null
+  for (const rel of walkFiles(base)) {
+    const lower = `${base}/${rel}`.toLowerCase()
+    for (const dir of found.keys()) if (lower.startsWith(`${dir}/manuscript/`.toLowerCase())) found.set(dir, found.get(dir)! + 1)
+  }
+  return [...found].sort((a, b) => b[1] - a[1] || a[0].length - b[0].length)[0][0]
 }
 
 function localBooks(): { name: string; root: string }[] {
@@ -79,8 +86,25 @@ function pickBook(): Promise<string | null> {
         body.replaceChildren()
         body.append(el('h2', {}, 'Books'), el('p', {}, 'Books on this iPad. With Dropbox connected, each book syncs with the folder of the same name in Dropbox › Apps › your CyberKitty app.'))
         const locals = localBooks()
+        const isConnected = await dbx.connected()
         for (const b of locals) {
-          body.append(el('div', { class: 'ckw-row' }, el('span', { class: 'ckw-name' }, b.name), btn('Open', () => done(b.root), true)))
+          const row = el('div', { class: 'ckw-row' }, el('span', { class: 'ckw-name' }, b.root === `${BOOKS}/${b.name}` ? b.name : `${b.name} › ${b.root.slice(BOOKS.length + b.name.length + 2)}`))
+          if (isConnected) {
+            const again = btn('Download again', async () => {
+              again.disabled = true
+              again.textContent = 'Downloading…'
+              try {
+                await dbx.redownload(b.name)
+                toast(bookRoot(b.name) ? `Downloaded “${b.name}” fresh from Dropbox.` : `“${b.name}” in Dropbox has no manuscript folder or book.md.`, 6000)
+              } catch (err) {
+                toast(err instanceof Error ? err.message : String(err), 8000)
+              }
+              void render()
+            })
+            row.append(again)
+          }
+          row.append(btn('Open', () => done(b.root), true))
+          body.append(row)
         }
         if (!locals.length) body.append(el('div', { class: 'ckw-row' }, el('span', { class: 'ckw-sub' }, 'No books here yet.')))
         body.append(el('h3', {}, 'Dropbox'))
