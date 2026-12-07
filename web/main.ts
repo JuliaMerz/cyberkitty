@@ -50,12 +50,14 @@ function bookRoot(name: string): string | null {
 }
 
 function localBooks(): { name: string; root: string }[] {
+  return localFolders().filter((b): b is { name: string; root: string } => b.root !== null)
+}
+
+/** Every folder under /books, book or not: one that is not can be arranged by Claude. */
+function localFolders(): { name: string; root: string | null }[] {
   if (!existsSync(BOOKS)) return []
   const names = new Set(walkFiles(BOOKS).map((rel) => rel.split('/')[0]))
-  return [...names]
-    .sort()
-    .map((name) => ({ name, root: bookRoot(name) }))
-    .filter((b): b is { name: string; root: string } => b.root !== null)
+  return [...names].sort().map((name) => ({ name, root: bookRoot(name) }))
 }
 
 /** The folder a book is in, for sync: only books under /books sync. */
@@ -106,6 +108,12 @@ function pickBook(): Promise<string | null> {
           row.append(btn('Open', () => done(b.root), true))
           body.append(row)
         }
+        // Folders that are not laid out as a book: Claude can look at them and propose an arrangement.
+        for (const f of localFolders().filter((x) => x.root === null)) {
+          body.append(
+            el('div', { class: 'ckw-row' }, el('span', { class: 'ckw-name' }, f.name, el('span', { class: 'ckw-sub' }, ' · not laid out as a book')), btn('Arrange with Claude', () => done(`${BOOKS}/${f.name}`), true))
+          )
+        }
         if (!locals.length) body.append(el('div', { class: 'ckw-row' }, el('span', { class: 'ckw-sub' }, 'No books here yet.')))
         body.append(el('h3', {}, 'Dropbox'))
         if (!(await dbx.connected())) {
@@ -124,10 +132,15 @@ function pickBook(): Promise<string | null> {
                   await dbx.syncBook(name)
                   const root = bookRoot(name)
                   if (!root) {
-                    const top = walkFiles(`${BOOKS}/${name}`).slice(0, 6).join(', ') || 'nothing'
-                    toast(`No book found in “${name}”: it needs a manuscript folder or book.md, at most two folders down. Found: ${top}${/\.zip$/i.test(top) ? '. Unzip it first (tap the zip in Files).' : ''}`, 12000)
-                    b.disabled = false
-                    b.textContent = 'Download'
+                    const top = walkFiles(`${BOOKS}/${name}`).slice(0, 6).join(', ')
+                    if (!top || /\.zip$/i.test(top)) {
+                      toast(`No book found in “${name}”. Found: ${top || 'nothing'}${top ? '. Unzip it first (tap the zip in Files).' : ''}`, 12000)
+                      b.disabled = false
+                      b.textContent = 'Download'
+                      return
+                    }
+                    // Not laid out as a book: opening it offers to let Claude arrange it.
+                    done(`${BOOKS}/${name}`)
                     return
                   }
                   done(root)

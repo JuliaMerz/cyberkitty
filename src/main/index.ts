@@ -30,6 +30,7 @@ import { DraftJob, draftsInFlight } from './drafts'
 import { moveManuscriptFolder, moveNoteFolder, rewriteIds } from './folders'
 import { fillNotebook, healChat } from './chatmemory'
 import { ensureNotebook } from './notebook'
+import { applyArrange, arrangeFolder, arrangeHooks, cancelArrange, getArrange, hasFiles, importFiles, reviseArrange, tidyBook, undoArrange } from './arrange'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 
@@ -196,17 +197,73 @@ async function openBookDialog(): Promise<BookTree | null> {
   if (r.canceled || !r.filePaths[0]) return null
   const dir = r.filePaths[0]
   if (!(await Book.isBook(dir))) {
-    const answer = await dialog.showMessageBox(state.win!, {
-      type: 'question',
-      buttons: ['Make it a book', 'Cancel'],
-      defaultId: 0,
-      message: 'This folder is not a CyberKitty book yet.',
-      detail: 'CyberKitty will add the book pages and a manuscript folder. Nothing already there is changed.'
-    })
-    if (answer.response !== 0) return null
+    if (await hasFiles(dir)) {
+      // Files that are not laid out as a book: a zip unpacked one folder too deep, chapters as loose files, a manuscript in Word.
+      const answer = await dialog.showMessageBox(state.win!, {
+        type: 'question',
+        buttons: ['Let Claude arrange it', 'Just add the book pages', 'Cancel'],
+        defaultId: 0,
+        cancelId: 2,
+        message: 'This folder is not laid out as a CyberKitty book.',
+        detail:
+          'Claude can look at the files and propose how to arrange them as a book: chapters, scenes, notes. You see the plan first; nothing moves until you say so, and words never change. Or CyberKitty can just add the book pages and an empty manuscript folder beside what is there.'
+      })
+      if (answer.response === 0) {
+        await arrangeFolder(dir)
+        return null
+      }
+      if (answer.response !== 1) return null
+    } else {
+      const answer = await dialog.showMessageBox(state.win!, {
+        type: 'question',
+        buttons: ['Make it a book', 'Cancel'],
+        defaultId: 0,
+        message: 'This folder is not a CyberKitty book yet.',
+        detail: 'CyberKitty will add the book pages and a manuscript folder.'
+      })
+      if (answer.response !== 0) return null
+    }
     await Book.create(dir, path.basename(dir))
   }
   return openBook(dir)
+}
+
+/** Manuscript files, Markdown, text or Word, into a new book that Claude arranges. */
+async function importManuscriptDialog(): Promise<void> {
+  const r = await dialog.showOpenDialog(state.win!, {
+    title: 'Import a manuscript',
+    properties: ['openFile', 'multiSelections'],
+    filters: [{ name: 'Manuscript', extensions: ['md', 'markdown', 'txt', 'docx'] }]
+  })
+  if (r.canceled || !r.filePaths.length) return
+  const first = path.basename(r.filePaths[0]).replace(/\.[^.]+$/, '')
+  const t = await dialog.showSaveDialog(state.win!, {
+    title: 'Where should the new book go?',
+    buttonLabel: 'Make the book here',
+    nameFieldLabel: 'Book title',
+    defaultPath: path.join(app.getPath('documents'), first)
+  })
+  if (t.canceled || !t.filePath) return
+  await importFiles(r.filePaths, t.filePath)
+}
+
+async function closeBookNow(): Promise<void> {
+  await logChanges()
+  await state.history?.snapshot('Closed the book')
+  await watcher?.close()
+  watcher = null
+  resetPlanner()
+  resetSnapshots()
+  resetLog()
+  state.book = null
+  state.history = null
+  state.openDocs.clear()
+  await saveSettings({ lastBook: null })
+}
+arrangeHooks.open = (dir) => openBook(dir)
+arrangeHooks.close = async () => {
+  await closeBookNow()
+  send('menu', 'arrange-closed')
 }
 
 async function createBookDialog(): Promise<BookTree | null> {
@@ -270,6 +327,8 @@ function buildMenu(): void {
         { label: 'Open Book…', accelerator: 'CmdOrCtrl+O', click: () => opened(openBookDialog()) },
         { label: 'Open the Sample Book', click: () => opened(openSample()) },
         { label: 'Import Markdown as Scenes…', click: ui('import') },
+        { label: 'Import a Manuscript as a New Book…', click: () => void importManuscriptDialog() },
+        { label: 'Arrange This Book’s Files with Claude…', click: () => void tidyBook() },
         {
           label: 'Export as Markdown',
           submenu: [
@@ -367,19 +426,14 @@ function registerIpc(): void {
   handle('book:open-dialog', () => openBookDialog())
   handle('book:create-dialog', () => createBookDialog())
   handle('book:open-sample', () => openSample())
-  handle('book:close', async () => {
-    await logChanges()
-    await state.history?.snapshot('Closed the book')
-    await watcher?.close()
-    watcher = null
-    resetPlanner()
-    resetSnapshots()
-    resetLog()
-    state.book = null
-    state.history = null
-    state.openDocs.clear()
-    await saveSettings({ lastBook: null })
-  })
+  handle('book:close', () => closeBookNow())
+  handle('arrange:import', () => importManuscriptDialog())
+  handle('arrange:tidy', () => tidyBook())
+  handle('arrange:get', () => getArrange())
+  handle('arrange:revise', (text: string) => reviseArrange(text))
+  handle('arrange:apply', () => applyArrange())
+  handle('arrange:undo', () => undoArrange())
+  handle('arrange:cancel', () => cancelArrange())
   handle('book:import', (chapterId: string) => importMarkdown(chapterId))
   handle('book:open', (dir: string) => openBook(dir))
   handle('book:get', async () => (state.book ? treeWithCounts(state.book) : null))

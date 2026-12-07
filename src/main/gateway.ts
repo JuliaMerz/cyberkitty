@@ -37,7 +37,13 @@ export class RefusedError extends Error {
   }
 }
 
-const FAKE = (): boolean => Boolean(process.env.CYBERKITTY_FAKE_WRITER)
+// Read without writing `process.env`: the web build's bundler replaces that with an empty object, which left ?fake dead on the iPad build.
+const FAKE = (): boolean => {
+  const proc = (globalThis as { process?: object }).process
+  return Boolean(proc && (Reflect.get(proc, 'env') as Record<string, string | undefined> | undefined)?.CYBERKITTY_FAKE_WRITER)
+}
+/** Whether the local stand-in replaces Claude (tests and demos). */
+export const isFake = FAKE
 const BETAS = ['server-side-fallback-2026-07-01']
 
 let onSpend: ((s: SpendSummary) => void) | null = null

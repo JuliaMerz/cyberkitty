@@ -15,6 +15,7 @@ Vertical slices, each usable on its own. The spec is the source of truth for beh
 | 9 | **Notes for scratch work.** A Notes section, notes woven in among chapters and scenes, moving them, turning a note into a scene and back; kept out of counts, the bible, summaries, the scan and the manuscript export; the planner can start one | Built |
 | 10 | **Folders and a cowriter that carries on.** Notes folders at any depth; parts (folders of chapters, nesting) with chapters moved in and out, ids rewritten everywhere; the planner makes chapters and scenes and brings in pasted prose; web search and fetch with sources; the conversation across sessions (running summary, search over every turn); the key's state in Settings | Built |
 | 11 | **Claude's notebook.** A page Claude keeps of how you work together, decisions and open questions, in every role's context (spec section "Claude's notebook") | Built (the remark mark, cold reads and Claude speaking first are still open with Julia) |
+| 12 | **Arranging a folder into a book.** A folder that is not laid out as a book, the open book, or a manuscript in Markdown, text or Word: Claude proposes moves and cuts, checked on a copy to keep every word, shown as the book it will be; Do it, an answer in words, or Cancel; Put it back | Built |
 
 ## Not in v1 yet
 
