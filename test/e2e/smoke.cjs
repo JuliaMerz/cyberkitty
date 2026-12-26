@@ -44,6 +44,12 @@ const shots = process.env.SHOTS || fs.mkdtempSync(path.join(os.tmpdir(), 'ck-sho
   }
 
   await win.waitForSelector('.ck-editor-notes')
+  // At desktop width the rail, page and chat stand side by side at full height, with no drawer controls.
+  const railBox = await win.locator('.app > .rail').boundingBox()
+  const chatBox = await win.locator('.app > .chat').boundingBox()
+  assert.deepEqual([railBox.x, railBox.y, railBox.height], [0, 0, 900], 'the rail fills the left edge')
+  assert.deepEqual([chatBox.x + chatBox.width, chatBox.y, chatBox.height], [1440, 0, 900], 'the chat fills the right edge')
+  assert.equal(await win.locator('.drawer-buttons').isVisible(), false, 'no drawer buttons at desktop width')
   await win.screenshot({ path: path.join(shots, '1-notes.png') })
 
   // Draft the whole scene from its notes.

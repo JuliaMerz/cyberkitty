@@ -1970,6 +1970,8 @@ textarea.field {
   margin: 14px 0 0;
   font-size: 13px;
   color: var(--muted);
+}
+
 /* Narrow windows (a small iPad, a half-width window): the rail becomes a drawer
    from the left, and below 900px the chat floats over the page from the right. */
 .drawer-veil,
