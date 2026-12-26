@@ -1,3 +1,4 @@
+import type { ArrangeState } from './arrange'
 // Types shared by the main process, the preload bridge and the UI.
 
 import type { VoicePick, VoiceSession } from './voice'
@@ -570,6 +571,18 @@ export interface CkApi {
   createBookDialog(): Promise<BookTree | null>
   openSampleBook(): Promise<BookTree | null>
   importMarkdownDialog(chapterId: string): Promise<BookTree | null>
+  /** Pick manuscript files (Markdown, text, Word) and where the new book goes; Claude then arranges them. */
+  importManuscriptDialog(): Promise<void>
+  /** Claude looks over the open book's files and proposes a tidier arrangement. */
+  tidyBook(): Promise<void>
+  getArrange(): Promise<ArrangeState | null>
+  /** The author answers Claude's plan in words; Claude proposes again. */
+  reviseArrange(text: string): Promise<void>
+  /** Do it: the arranged copy takes the folder's place. */
+  applyArrange(): Promise<void>
+  /** Put the folder back as it was before Do it. */
+  undoArrange(): Promise<void>
+  cancelArrange(): Promise<void>
   openBook(path: string): Promise<BookTree | null>
   closeBook(): Promise<void>
   getBook(): Promise<BookTree | null>
@@ -666,13 +679,14 @@ export interface CkApi {
   onJob(cb: (job: JobStatus) => void): () => void
   onNavigate(cb: (target: NavTarget) => void): () => void
   onBookOpened(cb: (tree: BookTree) => void): () => void
+  onArrange(cb: (state: ArrangeState | null) => void): () => void
   onMenu(cb: (command: MenuCommand) => void): () => void
   /** The main process asks the UI to save typing it is still holding back, then hears back. */
   onFlushEditors(cb: (id: number) => void): () => void
   editorsFlushed(id: number): void
 }
 
-export type MenuCommand = 'new-chapter' | 'new-scene' | 'new-note' | 'import' | 'close-book' | 'settings' | 'toggle-chat'
+export type MenuCommand = 'arrange-closed' | 'new-chapter' | 'new-scene' | 'new-note' | 'import' | 'close-book' | 'settings' | 'toggle-chat'
 
 /** Where a link in chat, an alert or the bible points. */
 export type NavTarget =

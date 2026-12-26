@@ -14,7 +14,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
     "dist": "electron-vite build && electron-builder --publish never",
-    "e2e": "node test/e2e/smoke.cjs && node test/e2e/hover.cjs",
+    "e2e": "node test/e2e/smoke.cjs && node test/e2e/hover.cjs && node test/e2e/arrange.cjs",
     "e2e:hover": "node test/e2e/hover.cjs",
     "postinstall": "node scripts/ensure-electron.cjs",
     "build:web": "vite build --config web/vite.config.ts"
@@ -33,6 +33,7 @@
     "@lezer/markdown": "^1.8.2",
     "chokidar": "^6.0.0",
     "isomorphic-git": "^1.44.19",
+    "mammoth": "^1.13.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "zod": "^4.6.7"
@@ -47,6 +48,7 @@
     "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
     "fflate": "^0.8.2",
+    "jszip": "^3.10.2",
     "path-browserify": "^1.0.1",
     "typescript": "^7.0.2",
     "vite": "^8.3.8",

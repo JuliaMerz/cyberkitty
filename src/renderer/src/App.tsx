@@ -16,6 +16,8 @@ import { AlertsPage } from './components/AlertsPage'
 import { ChangePage } from './components/ChangePage'
 import { DiagramsPage, HistoryPage } from './components/MiscPages'
 import { ChatPane } from './components/ChatPane'
+import { ArrangePage } from './components/ArrangePage'
+import type { ArrangeState } from '@shared/arrange'
 
 const ck = window.ck
 
@@ -98,6 +100,7 @@ function NamePrompt({ label, onDone, onCancel }: { label: string; onDone: (title
 
 export function App(): React.JSX.Element {
   const [tree, setTree] = useState<BookTree | null | undefined>(undefined)
+  const [arranging, setArranging] = useState<ArrangeState | null>(null)
   const [settings, setSettings] = useState<Settings | null>(null)
   const [spend, setSpend] = useState<SpendSummary>({ todayUsd: 0, capUsd: 5 })
   const [route, setRoute] = useState<Route | null>(null)
@@ -135,10 +138,12 @@ export function App(): React.JSX.Element {
       }),
       ck.onNavigate((t) => navigate(t)),
       ck.onBookOpened((t) => opened(t)),
+      ck.onArrange(setArranging),
       ck.onMenu((cmd) => {
         const t = treeRef.current
         const r = routeRef.current
         if (cmd === 'settings') return setRoute({ kind: 'settings' })
+        if (cmd === 'arrange-closed') return setTree(null)
         if (cmd === 'toggle-chat')
           return setChatOpen((o) => {
             store('chatOpen', !o)
@@ -303,9 +308,11 @@ export function App(): React.JSX.Element {
   }
 
   if (tree === undefined || !settings || !api) return <div className="splash" />
+  const arrange = arranging && <ArrangePage state={arranging} onClose={() => setArranging(null)} />
   if (tree === null) {
     return (
       <div className="welcome">
+        {arrange}
         <div className="welcome-card">
           <h1>CyberKitty</h1>
           <p>Write a novel with Claude, in your own voice. A book is a folder of Markdown files on your computer.</p>
@@ -316,10 +323,14 @@ export function App(): React.JSX.Element {
             <button className="btn" onClick={() => void ck.openBookDialog().then(opened)}>
               Open a book folder
             </button>
+            <button className="btn" onClick={() => void ck.importManuscriptDialog()}>
+              Import a manuscript
+            </button>
             <button className="btn" onClick={() => void ck.openSampleBook().then(opened)}>
               Try the sample book
             </button>
           </div>
+          <p className="welcome-hint">A manuscript can be Markdown, text or Word, in one file or several. Claude proposes how to arrange it into chapters and scenes, and you see the book before anything is made.</p>
         </div>
       </div>
     )
@@ -472,6 +483,7 @@ export function App(): React.JSX.Element {
           }}
         />
       )}
+      {arrange}
     </AppCtx.Provider>
   )
 }
