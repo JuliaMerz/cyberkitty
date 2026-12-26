@@ -39,7 +39,7 @@ import {
   type SurveyFile
 } from '@shared/arrange'
 import { Book, META } from './project'
-import { agentTurn, describeError, isFake } from './gateway'
+import { RefusedError, agentTurn, describeError, isFake } from './gateway'
 import { loadSettings } from './settings'
 import { flushUi, send, state } from './state'
 import { logEvent } from './eventlog'
@@ -466,6 +466,7 @@ async function think(s: Session): Promise<void> {
     if (session !== s) return
     let said = ''
     const res = await agentTurn({ lane, system, tools: TOOLS, messages: s.messages, signal: s.abort.signal, onText: (d) => (said += d) })
+    if (res.stopReason === 'refusal') throw new RefusedError()
     s.messages.push({ role: 'assistant', content: res.content })
     if (said.trim()) note(said.trim().split('\n')[0].slice(0, 200))
     const uses = res.content.filter((b) => b.type === 'tool_use')
