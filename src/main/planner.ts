@@ -613,7 +613,25 @@ function needsNewSession(s: Session | null, now: number): boolean {
   // A cold cache costs the same either way, so start fresh with a current book.
   if (now - s.lastAt > COLD_MS) return true
   if (s.baseTokens && s.lastTokens - s.baseTokens > MAX_CONVERSATION_TOKENS) return true
-  return s.messages.length > 400
+  return s.messages.length > 400 || waitingOnServer(s)
+}
+
+/**
+ * Whether the last reply left a web search or fetch unfinished beside the
+ * app's own tool calls. The API then takes tool results and nothing else, so
+ * an author's message cannot follow.
+ */
+export function waitingOnServer(s: Pick<Session, 'messages'>): boolean {
+  const last = s.messages.findLast((m) => m.role === 'assistant')
+  if (!last || !Array.isArray(last.content)) return false
+  const done = new Set(last.content.flatMap((b) => ('tool_use_id' in b ? [b.tool_use_id] : [])))
+  return last.content.some((b) => b.type === 'server_tool_use' && !done.has(b.id))
+}
+
+/** Thinking is valid only with the tools it was written under, so a change of tools in mid-conversation drops it all. */
+export function dropThinking(s: Pick<Session, 'messages'>): void {
+  for (const m of s.messages)
+    if (m.role === 'assistant' && Array.isArray(m.content)) m.content = m.content.filter((b) => b.type !== 'thinking' && b.type !== 'redacted_thinking')
 }
 
 /**
@@ -754,6 +772,7 @@ async function turn(text: string, place: Place, passages: PassageRef[]): Promise
         webOff = true
         s.web = false
         s.tools = TOOLS
+        dropThinking(s)
         await activity('could not search the web: it is switched off for your Anthropic organization (an admin can turn it on in the Claude Console, under Settings, Capabilities). Answering without it.')
         res = await ask()
       }

@@ -3,7 +3,7 @@
 // cap on background work and logs cost per task.
 
 import Anthropic from '@anthropic-ai/sdk'
-import type { BetaContentBlock, BetaMessageParam, BetaTextBlockParam, BetaToolUnion } from '@anthropic-ai/sdk/resources/beta/messages/messages'
+import type { BetaContentBlock, BetaMessage, BetaMessageParam, BetaTextBlockParam, BetaToolUnion } from '@anthropic-ai/sdk/resources/beta/messages/messages'
 import { costUsd, promptTokens } from '@shared/pricing'
 import type { SpendSummary, WebSource } from '@shared/types'
 import type { LaneSetting } from '@shared/types'
@@ -150,6 +150,22 @@ export async function structured<T>(args: {
   if (args.background) await checkCap()
   if (FAKE()) return fake.structured(args.fakeKey, userText(args.user)) as T
   const c = await client()
+  let final = await askStructured(c, args)
+  // Opus and Sonnet 5.6 stop this way when a reply never matched the schema. Such a reply is thrown away; asking again can work.
+  if (offSchema(final)) final = await askStructured(c, args)
+  if (final.stop_reason === 'refusal') throw new RefusedError()
+  const text = offSchema(final) ? '' : final.content.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('')
+  try {
+    return JSON.parse(text) as T
+  } catch {
+    throw new Error('Claude’s reply could not be read. Try again.')
+  }
+}
+
+/** The installed SDK's types do not list this stop reason yet. */
+const offSchema = (m: BetaMessage): boolean => (m.stop_reason as string | null) === 'schema_enforcement_failed'
+
+async function askStructured(c: Anthropic, args: Omit<Parameters<typeof structured>[0], 'fakeKey'>): Promise<BetaMessage> {
   const stream = c.beta.messages.stream(
     {
       model: args.lane.model,
@@ -164,13 +180,7 @@ export async function structured<T>(args: {
   )
   const final = await stream.finalMessage()
   await record(final.model, final.usage)
-  if (final.stop_reason === 'refusal') throw new RefusedError()
-  const text = final.content.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('')
-  try {
-    return JSON.parse(text) as T
-  } catch {
-    throw new Error('Claude’s reply could not be read. Try again.')
-  }
+  return final
 }
 
 export interface AgentTurnArgs {

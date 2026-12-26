@@ -137,6 +137,8 @@ Breakpoints stay within the API's rules: at most four per request, and 1-hour en
 
 What a cached read costs on a full novel (about 150k tokens): Sonnet $0.015, Opus $0.03. A fresh 1-hour write: Sonnet $0.60, Opus $1.20.
 
+Models: each lane's default is in `src/shared/defaults.ts`, prices in `src/shared/pricing.ts` (which is also the list Settings offers). When a default moves to a newer model, add the old one to `REPLACED_DEFAULTS` and raise `MODEL_GENERATION`: saved settings store every lane, so `loadSettings` moves them up once, and an older model picked after that stays. Opus and Sonnet 5.6 can end a structured reply with `schema_enforcement_failed`; `structured` throws that reply away and asks once more. They also refuse a conversation whose `system`, `tools` or earlier messages changed under its thinking blocks, so the planner's session only ever appends.
+
 How much Claude volunteers is the author's setting and is passed to the planner as a fact. The prompts do not prescribe a leading or a quiet role.
 
 ## The planner

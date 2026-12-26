@@ -5,22 +5,30 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { app, safeStorage } from 'electron'
-import { DEFAULT_SETTINGS } from '@shared/defaults'
-import type { KeyStatus, Settings, SpendSummary } from '@shared/types'
+import { DEFAULT_SETTINGS, MODEL_GENERATION, REPLACED_DEFAULTS } from '@shared/defaults'
+import type { KeyStatus, Lane, LaneSetting, Settings, SpendSummary } from '@shared/types'
 
 const dir = (): string => app.getPath('userData')
 
 let cached: Settings | null = null
 let sessionKey: string | null = null
 
+/** Lanes saved before the current defaults move to the models that replaced theirs, keeping their effort. */
+function moveUp(lanes: Partial<Settings['lanes']>): Partial<Settings['lanes']> {
+  const moved = Object.entries(lanes).map(([lane, l]): [Lane, LaneSetting] => [lane as Lane, { ...l, model: REPLACED_DEFAULTS[l.model] ?? l.model }])
+  return Object.fromEntries(moved) as Partial<Settings['lanes']>
+}
+
 export async function loadSettings(): Promise<Settings> {
   if (cached) return cached
   try {
-    const raw = JSON.parse(await fs.readFile(path.join(dir(), 'settings.json'), 'utf8')) as Partial<Settings>
+    const { modelGeneration = 0, ...raw } = JSON.parse(await fs.readFile(path.join(dir(), 'settings.json'), 'utf8')) as Partial<Settings> & { modelGeneration?: number }
+    // Once only: saving records the generation, so an older model picked after that stays.
+    const lanes = modelGeneration < MODEL_GENERATION ? moveUp(raw.lanes ?? {}) : raw.lanes
     cached = {
       ...DEFAULT_SETTINGS,
       ...raw,
-      lanes: { ...DEFAULT_SETTINGS.lanes, ...(raw.lanes ?? {}) }
+      lanes: { ...DEFAULT_SETTINGS.lanes, ...lanes }
     }
   } catch {
     cached = structuredClone(DEFAULT_SETTINGS)
@@ -32,7 +40,7 @@ export async function saveSettings(patch: Partial<Settings>): Promise<Settings> 
   const cur = await loadSettings()
   cached = { ...cur, ...patch, lanes: { ...cur.lanes, ...(patch.lanes ?? {}) } }
   await fs.mkdir(dir(), { recursive: true })
-  await fs.writeFile(path.join(dir(), 'settings.json'), JSON.stringify(cached, null, 2))
+  await fs.writeFile(path.join(dir(), 'settings.json'), JSON.stringify({ ...cached, modelGeneration: MODEL_GENERATION }, null, 2))
   return cached
 }
 
